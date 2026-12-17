@@ -40,6 +40,20 @@ L'onglet ouvert est gardé dans l'adresse (`#menu`, `#historique`, `#admin`).
 
 Limites de saisie : malus de retard **100 %/jour au maximum** (aussi appliqué au calcul des anciens prêts et de ceux de Black-Pearl), taux d'intérêt 1000 % au maximum.
 
+## App web (installation sur le téléphone)
+
+Le-Continental s'installe comme une application, sans store : elle s'ouvre alors en plein écran depuis son icône (la perle bleue), sans barre d'adresse.
+
+- **Android** (Chrome, Samsung Internet, Edge, Opera…) : un bandeau « Installe Le-Continental sur ton téléphone » apparaît sur la page de connexion et dans le Menu, avec un bouton **Installer**. Firefox : menu ⋮ puis « Installer ».
+- **iPhone / iPad** : le bandeau explique la marche à suivre (bouton **Partager**, puis « Sur l'écran d'accueil »).
+- **Ordinateur** (Chrome, Edge) : bouton **Installer** du bandeau, ou l'icône d'installation dans la barre d'adresse.
+
+« Plus tard » cache le bandeau pendant 30 jours ; il ne s'affiche plus une fois l'app installée. Un appui long sur l'icône propose deux raccourcis (Nouveau prêt, Historique), et l'icône affiche le nombre de prêts en retard quand le téléphone le permet.
+
+Les données restent sur le serveur : rien de ce qui vient de l'API n'est gardé sur le téléphone, et l'app prend toujours la dernière version de la page. Si le serveur est injoignable, une page « Pas de connexion » s'affiche et se recharge seule au retour du réseau.
+
+L'installation demande que le site soit servi en **HTTPS** (c'est le cas derrière Tailscale Funnel) ou ouvert sur `localhost`.
+
 ## Synchro avec Black-Pearl
 
 Tout ce qui concerne Black-Pearl n'est visible que par l'**admin** : les autres comptes ne voient ni la synchro, ni le bouton d'import, ni la mention « Black-Pearl » (pour eux, un prêt repris est un prêt de l'admin, qu'ils ne peuvent pas modifier ; le serveur ne leur envoie pas non plus l'identifiant Black-Pearl). Un prêt repris se modifie dans Black-Pearl : Le-Continental refuse de le changer, puisque la synchro remplacerait la modification.

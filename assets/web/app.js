@@ -310,6 +310,10 @@ function afficherAlertes() {
   }
   $("alertes").innerHTML = alertes.join("");
   $("alertes").hidden = !alertes.length;
+  // App installée : le nombre de prêts en retard s'affiche en pastille sur l'icône (si le téléphone le permet).
+  if ("setAppBadge" in navigator) {
+    (enRetard.length ? navigator.setAppBadge(enRetard.length) : navigator.clearAppBadge()).catch(() => {});
+  }
 }
 
 $("alertes").addEventListener("click", (e) => {

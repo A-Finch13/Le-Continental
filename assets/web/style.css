@@ -59,7 +59,7 @@ body::before {
   align-items: center;
   gap: 16px;
   width: 100%;
-  padding: 16px max(24px, env(safe-area-inset-right), calc((100% - 1120px) / 2)) 16px max(24px, env(safe-area-inset-left), calc((100% - 1120px) / 2));
+  padding: max(16px, env(safe-area-inset-top)) max(24px, env(safe-area-inset-right), calc((100% - 1120px) / 2)) 16px max(24px, env(safe-area-inset-left), calc((100% - 1120px) / 2));
   background: rgba(4, 4, 6, 0.6);
   backdrop-filter: blur(16px);
   -webkit-backdrop-filter: blur(16px);
@@ -504,7 +504,7 @@ h2 { margin: 0; font-size: 11px; font-weight: 700; letter-spacing: 0.2em; text-t
 .titre-section { margin: 32px 0 14px; }
 
 /* ---------- Page de connexion ---------- */
-.page-login main { display: grid; place-items: center; min-height: 80vh; }
+.page-login main { display: grid; place-items: center; min-height: 80vh; padding-top: max(40px, env(safe-area-inset-top)); }
 .login { width: min(440px, 100%); }
 .login .logo { margin-bottom: 20px; }
 .login .tabs { margin-bottom: 22px; }
@@ -745,6 +745,41 @@ h2 { margin: 0; font-size: 11px; font-weight: 700; letter-spacing: 0.2em; text-t
   #qui { max-width: max(56px, calc(100% - 180px)); }
   .topbar-droite button.status { font-size: 11px; }
   .kpis { grid-template-columns: minmax(0, 1fr); }
+}
+
+/* ---------- App web : proposition d'installation, page « Hors ligne », app installée ---------- */
+.installer {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin: -8px 0 20px;
+  padding: 12px 14px;
+  border: 1px solid rgba(59, 130, 246, 0.4);
+  border-radius: 16px;
+  background: rgba(59, 130, 246, 0.08);
+}
+.login .installer { margin: 20px 0 0; }
+.installer .jeton { width: 34px; height: 34px; }
+.installer-texte { flex: 1; min-width: 0; margin: 0; font-size: 13px; color: var(--muted); }
+.installer-texte > b { display: block; color: var(--text); font-size: 14px; }
+.installer-texte span b { color: var(--text); }
+.installer-actions { flex: none; display: flex; align-items: center; gap: 8px; }
+.installer-actions .btn { width: auto; padding: 10px 18px; }
+.hors-ligne h1 { margin: 6px 0 12px; font-size: 32px; }
+.hors-ligne .small { margin: 0 0 20px; font-size: 14px; line-height: 1.55; color: var(--muted); }
+/* Installée, l'app ne se comporte plus comme une page web : pas de sélection du texte des boutons
+   ni de menu « copier » à l'appui long, pas d'effet élastique qui ferait apparaître le fond. */
+.app-installee body { overscroll-behavior-y: none; }
+.app-installee button, .app-installee .tabs, .app-installee summary, .app-installee .chip {
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none;
+}
+@media (max-width: 700px) {
+  .installer { flex-wrap: wrap; }
+  .installer-texte { flex-basis: calc(100% - 46px); }
+  .installer-actions { flex: 1 1 100%; }
+  .installer-actions .btn, .installer-actions .ghost { flex: 1; min-height: 44px; }
 }
 @media (prefers-reduced-motion: reduce) {
   *, *::before { animation: none !important; transition: none !important; }

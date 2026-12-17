@@ -19,7 +19,13 @@ const TAILLE_MAX_JSON: usize = 100_000;
 const TAILLE_MAX_IMPORT: usize = 5 * 1024 * 1024; // un export de Black-Pearl peut contenir des milliers de prêts
 
 /// Pages accessibles sans être connecté.
-const LIBRES: [&str; 3] = ["/login.html", "/login.js", "/style.css"];
+/// Fichiers servis sans connexion : la page de connexion, et ce qu'il faut pour installer l'app web
+/// (manifeste, icônes, service worker, page « Hors ligne »), que le navigateur demande sans cookie.
+const LIBRES: [&str; 14] = [
+    "/login.html", "/login.js", "/style.css",
+    "/manifest.webmanifest", "/sw.js", "/pwa.js", "/hors-ligne.html", "/hors-ligne.js",
+    "/icone.svg", "/icone-180.png", "/icone-192.png", "/icone-512.png", "/favicon.ico", "/apple-touch-icon.png",
+];
 
 pub struct Config {
     pub prets: PathBuf,
@@ -119,6 +125,16 @@ fn fichier_web(chemin: &str) -> Option<(&'static [u8], &'static str)> {
         "/app.js" => (include_bytes!("../assets/web/app.js"), "text/javascript; charset=utf-8"),
         "/login.js" => (include_bytes!("../assets/web/login.js"), "text/javascript; charset=utf-8"),
         "/style.css" => (include_bytes!("../assets/web/style.css"), "text/css; charset=utf-8"),
+        // App web (installable sur l'écran d'accueil)
+        "/manifest.webmanifest" => (include_bytes!("../assets/web/manifest.webmanifest"), "application/manifest+json; charset=utf-8"),
+        "/sw.js" => (include_bytes!("../assets/web/sw.js"), "text/javascript; charset=utf-8"),
+        "/pwa.js" => (include_bytes!("../assets/web/pwa.js"), "text/javascript; charset=utf-8"),
+        "/hors-ligne.html" => (include_bytes!("../assets/web/hors-ligne.html"), "text/html; charset=utf-8"),
+        "/hors-ligne.js" => (include_bytes!("../assets/web/hors-ligne.js"), "text/javascript; charset=utf-8"),
+        "/icone.svg" => (include_bytes!("../assets/web/icone.svg"), "image/svg+xml"),
+        "/icone-180.png" | "/apple-touch-icon.png" => (include_bytes!("../assets/web/icone-180.png"), "image/png"),
+        "/icone-192.png" | "/favicon.ico" => (include_bytes!("../assets/web/icone-192.png"), "image/png"),
+        "/icone-512.png" => (include_bytes!("../assets/web/icone-512.png"), "image/png"),
         _ => return None,
     })
 }

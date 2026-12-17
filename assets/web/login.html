@@ -6,7 +6,17 @@
   <meta name="theme-color" content="#040406">
   <meta name="color-scheme" content="dark">
   <title>Le-Continental · Connexion</title>
+  <link rel="manifest" href="/manifest.webmanifest">
+  <link rel="icon" href="/icone.svg" type="image/svg+xml">
+  <link rel="icon" href="/icone-192.png" type="image/png" sizes="192x192">
+  <link rel="apple-touch-icon" href="/icone-180.png">
+  <meta name="application-name" content="Le-Continental">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="Continental">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
   <link rel="stylesheet" href="/style.css">
+  <script src="/pwa.js" defer></script>
   <script src="/login.js" defer></script>
 </head>
 <body class="page-login">
@@ -67,6 +77,15 @@
         <button type="submit" class="btn primary">Envoyer la demande</button>
         <p class="message" id="message-demande" role="status"></p>
       </form>
+
+      <div class="installer" id="bandeau-installer" hidden>
+        <span class="jeton" aria-hidden="true"></span>
+        <p class="installer-texte"><b>Installe Le-Continental sur ton téléphone</b><span id="installer-aide"></span></p>
+        <div class="installer-actions">
+          <button type="button" class="btn primary" id="installer-ok" hidden>Installer</button>
+          <button type="button" class="ghost" id="installer-non">Plus tard</button>
+        </div>
+      </div>
     </section>
   </main>
 </body>
