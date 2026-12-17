@@ -34,6 +34,8 @@ La page a trois onglets :
 
 L'onglet ouvert est gardé dans l'adresse (`#menu`, `#historique`, `#admin`).
 
+**Sur téléphone** (toutes marques, de 280 px de large, Galaxy Fold plié, aux grands écrans, en portrait comme en paysage) : les onglets passent en bas de l'écran, à portée de pouce, avec leur compteur en pastille ; la barre du haut tient sur deux lignes et défile avec la page ; le résumé par banquier / prêteur devient une carte par personne (aussi sur tablette) ; la bulle du guide se pose en bas de l'écran (ou en haut quand elle explique les onglets). Les encoches et bords arrondis (iPhone, Android) sont respectés.
+
 **Guide** : une visite guidée sur les vrais éléments de la page. À chaque étape, le guide ouvre le bon onglet, fait défiler jusqu'à l'élément expliqué, l'entoure (le reste s'assombrit) et affiche une bulle à côté ; les étapes s'adaptent au rôle (prêteur, banquier, admin) et à ce qui existe (un vrai prêt sert d'exemple). Elle est **obligatoire jusqu'au bout la première fois** pour chaque compte (enregistré sur le serveur, champ `guide_fait`) : pas de « Passer » ni d'Échap tant qu'elle n'a pas été terminée. Ensuite, le bouton **Guide**, en haut, la relance quand on veut (et là on peut la quitter).
 
 Limites de saisie : malus de retard **100 %/jour au maximum** (aussi appliqué au calcul des anciens prêts et de ceux de Black-Pearl), taux d'intérêt 1000 % au maximum.

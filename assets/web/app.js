@@ -404,12 +404,13 @@ function boutonVoir(cle, texte) {
 }
 
 function celluleResume(nom, r) {
-  return `<td>${nom}</td>
-    <td>${r.prets}</td>
-    <td>${montant(r.prete)}</td>
-    <td><span class="gain">${montant(r.gains)}</span>${r.aVenir ? `<small>+ ${chiffre(r.aVenir)} à venir</small>` : ""}</td>
-    <td>${r.enCours}${r.enRetard ? `<small class="warn">dont ${r.enRetard} en retard</small>` : ""}</td>
-    <td>${r.rembourses}</td>`;
+  // data-titre : sur téléphone, le tableau devient une carte par ligne et chaque valeur garde son titre.
+  return `<td class="nom-cellule">${nom}</td>
+    <td data-titre="Prêts">${r.prets}</td>
+    <td data-titre="Perles prêtées">${montant(r.prete)}</td>
+    <td data-titre="Gains"><span class="gain">${montant(r.gains)}</span>${r.aVenir ? `<small>+ ${chiffre(r.aVenir)} à venir</small>` : ""}</td>
+    <td data-titre="En cours">${r.enCours}${r.enRetard ? `<small class="warn">dont ${r.enRetard} en retard</small>` : ""}</td>
+    <td data-titre="Remboursés">${r.rembourses}</td>`;
 }
 
 function afficherResume() {
@@ -870,6 +871,12 @@ function elementVisible(el) {
   return r.width > 0 && r.height > 0;
 }
 
+// Petits écrans (téléphone, en portrait comme en paysage) : la bulle est posée en bas de l'écran.
+const ecranEtroit = window.matchMedia("(max-width: 700px), (max-height: 500px)");
+function guideEnBas() {
+  return ecranEtroit.matches;
+}
+
 // Place le cadre autour de l'élément et la bulle à côté (dessous, sinon dessus, sinon au centre).
 function placerGuide() {
   if ($("guide").hidden) return;
@@ -879,12 +886,16 @@ function placerGuide() {
   const el = e.cible ? document.querySelector(e.cible) : null;
   const vw = window.innerWidth, vh = window.innerHeight, marge = 12, ecart = 14;
   const hb = bulle.offsetHeight, lb = bulle.offsetWidth;
-  bulle.classList.remove("dessous", "dessus");
+  bulle.classList.remove("dessous", "dessus", "en-haut");
+  bulle.style.removeProperty("--fleche");
+  // Sur téléphone, la bulle reste posée en bas de l'écran (le CSS la place) : seul le cadre bouge.
+  const enBas = guideEnBas();
+  if (enBas) bulle.style.top = bulle.style.left = "";
 
   if (!elementVisible(el)) {
     cadre.classList.add("centre");
     Object.assign(cadre.style, { top: `${vh / 2}px`, left: `${vw / 2}px`, width: "0px", height: "0px" });
-    Object.assign(bulle.style, { top: `${Math.max(marge, (vh - hb) / 2)}px`, left: `${(vw - lb) / 2}px` });
+    if (!enBas) Object.assign(bulle.style, { top: `${Math.max(marge, (vh - hb) / 2)}px`, left: `${(vw - lb) / 2}px` });
     return;
   }
   const r = el.getBoundingClientRect();
@@ -893,6 +904,11 @@ function placerGuide() {
   const larg = Math.min(vw - 8, r.width + pad * 2), haute = Math.min(vh - 8, r.height + pad * 2);
   cadre.classList.remove("centre");
   Object.assign(cadre.style, { top: `${haut}px`, left: `${gauche}px`, width: `${larg}px`, height: `${haute}px` });
+  if (enBas) {
+    // Élément caché par la bulle (les onglets du bas, par exemple) : la bulle passe en haut.
+    bulle.classList.toggle("en-haut", r.top > vh - hb - 24 && r.top > vh / 2);
+    return;
+  }
 
   let top;
   if (haut + haute + ecart + hb <= vh - marge) {
@@ -936,11 +952,13 @@ function montrerEtape() {
   // Fait défiler jusqu'à l'élément (sans animation, pour que le cadre se place au bon endroit),
   // puis le cadre et la bulle glissent jusqu'à lui.
   const el = e.cible ? document.querySelector(e.cible) : null;
-  if (elementVisible(el)) {
+  if (elementVisible(el) && getComputedStyle(el).position !== "fixed") {
     const r = el.getBoundingClientRect();
+    // Sur téléphone, la barre du haut n'est pas collée : l'élément peut monter plus haut.
+    const hautMin = guideEnBas() ? 16 : 90;
     const libre = window.innerHeight - $("guide-bulle").offsetHeight - 40;
-    if (r.top < 90 || r.bottom > libre) {
-      window.scrollBy({ top: r.top - Math.max(90, (libre - r.height) / 2), behavior: "instant" });
+    if (r.top < hautMin || r.bottom > libre) {
+      window.scrollBy({ top: r.top - Math.max(hautMin, (libre - r.height) / 2), behavior: "instant" });
     }
   }
   requestAnimationFrame(placerGuide);
@@ -955,6 +973,7 @@ function ouvrirGuide(obligatoire = false) {
   etapes = etapesDuGuide();
   etape = 0;
   $("guide").hidden = false;
+  document.body.classList.add("guide-ouvert");
   document.body.style.overflow = "hidden"; // la page ne défile plus qu'à la demande du guide
   montrerEtape();
 }
@@ -962,6 +981,7 @@ function ouvrirGuide(obligatoire = false) {
 function fermerGuide(termine = false) {
   if (guideObligatoire && !termine) return; // la première visite se suit jusqu'au bout
   $("guide").hidden = true;
+  document.body.classList.remove("guide-ouvert");
   document.body.style.overflow = "";
   if (termine && !moi.guide_fait) {
     moi.guide_fait = true;

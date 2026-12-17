@@ -59,7 +59,7 @@ body::before {
   align-items: center;
   gap: 16px;
   width: 100%;
-  padding: 16px max(24px, calc((100% - 1120px) / 2));
+  padding: 16px max(24px, env(safe-area-inset-right), calc((100% - 1120px) / 2)) 16px max(24px, env(safe-area-inset-left), calc((100% - 1120px) / 2));
   background: rgba(4, 4, 6, 0.6);
   backdrop-filter: blur(16px);
   -webkit-backdrop-filter: blur(16px);
@@ -119,7 +119,13 @@ button.status { cursor: pointer; }
 button.status:hover { color: var(--text); background: var(--glass-hi); }
 
 /* ---------- Contenu ---------- */
-main { flex: 1; width: 100%; max-width: 1120px; margin: 0 auto; padding: 40px 24px 48px; }
+main {
+  flex: 1;
+  width: 100%;
+  max-width: 1120px;
+  margin: 0 auto;
+  padding: 40px max(24px, env(safe-area-inset-right)) calc(48px + env(safe-area-inset-bottom)) max(24px, env(safe-area-inset-left));
+}
 .vue { animation: apparition 0.3s ease-out; }
 @keyframes apparition { from { opacity: 0; transform: translateY(6px); } }
 
@@ -299,7 +305,7 @@ h2 { margin: 0; font-size: 11px; font-weight: 700; letter-spacing: 0.2em; text-t
 .reglages-row .btn { width: auto; padding: 13px 24px; height: 48px; }
 
 /* ---------- Alertes d'échéance (Menu) ---------- */
-.alertes { display: grid; gap: 8px; margin: -8px 0 20px; }
+.alertes { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; margin: -8px 0 20px; }
 .alerte {
   display: flex;
   align-items: center;
@@ -457,6 +463,10 @@ h2 { margin: 0; font-size: 11px; font-weight: 700; letter-spacing: 0.2em; text-t
 .guide-bulle {
   position: fixed;
   width: min(380px, calc(100vw - 24px));
+  max-height: calc(100vh - 24px);
+  max-height: calc(100dvh - 24px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
   padding: 20px;
   background: #0d0d12;
   border-color: rgba(59, 130, 246, 0.45);
@@ -577,6 +587,164 @@ h2 { margin: 0; font-size: 11px; font-weight: 700; letter-spacing: 0.2em; text-t
   .loan { padding: 16px; gap: 12px; }
   .loan-actions .btn, .loan-actions .ghost { min-height: 44px; }
   .layout > *, .cards > *, .toolbar > * { min-width: 0; }
+}
+
+/* ---------- Téléphones : tous formats (280 px à 430 px de large, portrait et paysage) ---------- */
+/* Écran bas (téléphone en paysage) : la barre du haut défile avec la page pour laisser la place au contenu. */
+@media (max-height: 500px) {
+  .topbar { position: relative; }
+  .result { top: 16px; }
+}
+/* Guide sur petit écran : la bulle est posée en bas, sur toute la largeur ; seul le cadre se déplace. */
+@media (max-width: 700px), (max-height: 500px) {
+  .guide-bulle {
+    top: auto;
+    right: max(10px, env(safe-area-inset-right));
+    bottom: max(10px, env(safe-area-inset-bottom));
+    left: max(10px, env(safe-area-inset-left));
+    width: auto;
+    max-width: 520px;
+    max-height: 58vh;
+    max-height: 58dvh;
+    margin: 0 auto;
+    padding: 16px;
+    transition: opacity 0.2s;
+  }
+  /* L'élément expliqué est en bas (les onglets) : la bulle monte en haut de l'écran. */
+  .guide-bulle.en-haut { top: max(10px, env(safe-area-inset-top)); bottom: auto; }
+  .guide-bulle::before { display: none !important; }
+  .guide-bulle h3 { font-size: 17px; }
+  .guide-pied .ghost, .guide-pied .btn { min-height: 44px; }
+  /* Place en bas de page pendant la visite : le dernier élément peut monter au-dessus de la bulle. */
+  .guide-ouvert main { padding-bottom: 80vh !important; }
+}
+/* Téléphone en paysage : bulle plus compacte (l'écran ne fait que 320 à 430 px de haut). */
+@media (max-height: 500px) {
+  .guide-bulle { max-width: 640px; padding: 12px 14px; }
+  .guide-tete { margin-bottom: 4px; }
+  .guide-bulle h3 { margin-bottom: 4px; font-size: 15px; }
+  .guide-bulle p { font-size: 13px; line-height: 1.45; }
+  .guide-pied { margin-top: 10px; }
+  .guide-pied .ghost, .guide-pied .btn { min-height: 38px; padding-top: 7px; padding-bottom: 7px; }
+}
+/* Tablettes et téléphones : le tableau du résumé (7 colonnes) devient une carte par ligne. */
+@media (max-width: 900px) {
+  /* Résumé par banquier / prêteur : une carte par ligne au lieu d'un tableau qui défile. */
+  .table-defile { overflow: visible; }
+  .tableau, .tableau tbody, .tableau tfoot, .tableau tr, .tableau td { display: block; }
+  .tableau thead { display: none; }
+  .tableau.une-ligne tfoot { display: none; }
+  .tableau tr {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(min(100px, 100%), 1fr));
+    gap: 10px 14px;
+    margin-bottom: 10px;
+    padding: 14px;
+    border: 1px solid var(--border);
+    border-radius: 16px;
+    background: rgba(0, 0, 0, 0.2);
+  }
+  .tableau tfoot tr { margin-bottom: 0; border-color: rgba(255, 255, 255, 0.18); }
+  .tableau th, .tableau td,
+  .tableau th:first-child, .tableau td:first-child { padding: 0; border: 0; text-align: left; white-space: normal; min-width: 0; overflow-wrap: anywhere; }
+  .tableau tfoot td { border: 0; }
+  .tableau td[data-titre]::before { content: attr(data-titre); display: block; color: var(--dim); font-size: 11.5px; font-weight: 500; }
+  .tableau td.nom-cellule { grid-column: 1 / -1; font-size: 16px; font-weight: 800; }
+  .tableau td[colspan] { grid-column: 1 / -1; }
+  .tableau td.voir-cellule { grid-column: 1 / -1; width: auto; padding: 0; }
+  .tableau td.voir-cellule .ghost { width: 100%; min-height: 42px; }
+
+}
+@media (max-width: 700px) {
+  /* Barre du haut sur deux lignes : logo (+ compte connecté) puis Guide / Mot de passe / Déconnexion.
+     Elle n'est plus collée en haut : les onglets, en bas, restent toujours à portée. */
+  .topbar {
+    position: relative;
+    grid-template-columns: minmax(0, 1fr);
+    row-gap: 10px;
+  }
+  .logo { min-height: 30px; min-width: 0; }
+  .topbar-droite {
+    grid-column: 1 / -1;
+    justify-self: stretch;
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 6px;
+  }
+  #qui {
+    position: absolute;
+    top: max(10px, env(safe-area-inset-top));
+    right: max(14px, env(safe-area-inset-right));
+    max-width: max(70px, calc(100% - 230px));
+    height: 30px;
+    overflow: hidden;
+  }
+  #qui:empty { display: none; }
+  #qui b { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .topbar-droite button.status {
+    display: block;
+    min-width: 0;
+    min-height: 40px;
+    padding: 6px 4px;
+    overflow: hidden;
+    text-align: center;
+    text-overflow: ellipsis;
+  }
+
+  /* Onglets du bas : le compteur devient une pastille dans le coin, le texte garde toute la largeur. */
+  .topbar .tabs button { position: relative; min-width: 0; min-height: 52px; white-space: nowrap; }
+  .topbar .tabs .pill {
+    position: absolute;
+    top: 4px;
+    right: 4px;
+    min-width: 18px;
+    padding: 0 5px;
+    font-size: 10px;
+    line-height: 16px;
+    text-align: center;
+  }
+  .topbar .tabs button[aria-selected="true"] .pill { background: rgba(255, 255, 255, 0.3); }
+  .topbar .tabs button[aria-selected="true"] .pill.attente { background: var(--warn); }
+
+  .card-head { flex-wrap: wrap; }
+  .titre-detail { margin-top: 24px; }
+  .kpi { min-width: 0; }
+  .kpi b { font-size: clamp(15px, 4.6vw, 18px); overflow-wrap: anywhere; }
+  .alerte { padding: 10px 12px; gap: 10px; }
+  .alerte .ghost { flex: none; min-height: 36px; }
+  .loan-actions .ghost { white-space: normal; }
+
+  /* Connexion : les deux onglets peuvent passer sur deux lignes sur un écran étroit. */
+  .login .tabs button { min-height: 44px; white-space: normal; line-height: 1.25; }
+}
+/* Très petits écrans (Galaxy Fold plié, iPhone SE 1re génération, Android d'entrée de gamme). */
+@media (max-width: 360px) {
+  .topbar { padding-left: max(10px, env(safe-area-inset-left)); padding-right: max(10px, env(safe-area-inset-right)); }
+  #qui { right: max(10px, env(safe-area-inset-right)); max-width: max(64px, calc(100% - 200px)); padding: 4px 9px; }
+  .logo { gap: 8px; }
+  .logo strong { font-size: 13.5px; letter-spacing: 0.01em; }
+  .jeton { width: 24px; height: 24px; }
+  .topbar-droite button.status { font-size: 11.5px; }
+  .topbar .tabs { gap: 4px; padding-left: max(6px, env(safe-area-inset-left)); padding-right: max(6px, env(safe-area-inset-right)); }
+  .topbar .tabs button { font-size: 10.5px; letter-spacing: 0.02em; padding: 8px 2px; }
+  main { padding-left: max(10px, env(safe-area-inset-left)); padding-right: max(10px, env(safe-area-inset-right)); }
+  h1 { font-size: 25px; }
+  .card { padding: 16px 12px; }
+  .loan { padding: 14px 12px; }
+  .total { font-size: 34px; }
+  .kpi { padding: 10px 12px; }
+  .cond-chip { padding: 4px 8px; font-size: 12px; }
+  .unit { padding-right: 10px; }
+  .input-wrap input, .input-wrap select { padding-left: 12px; padding-right: 12px; }
+  .essentiel .input-wrap input { padding: 13px 12px; }
+  .reglages-row { grid-template-columns: minmax(0, 1fr); }
+  .alerte .alerte-texte b { font-size: 13px; }
+}
+@media (max-width: 300px) {
+  .logo strong { font-size: 12.5px; }
+  #qui { max-width: max(56px, calc(100% - 180px)); }
+  .topbar-droite button.status { font-size: 11px; }
+  .kpis { grid-template-columns: minmax(0, 1fr); }
 }
 @media (prefers-reduced-motion: reduce) {
   *, *::before { animation: none !important; transition: none !important; }
