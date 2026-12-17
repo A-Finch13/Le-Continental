@@ -28,8 +28,8 @@ use crate::outils::{self, saisie, Erreur, Objet};
 
 const INTERVALLE: Duration = Duration::from_secs(60);
 
-/// Rôles Discord mentionnés (et notifiés) en tête de chaque sondage.
-pub const ROLES: [&str; 2] = ["1580998315875770548", "1580995103257010277"];
+/// Rôles Discord mentionnés (et notifiés) en tête de chaque sondage : Banquier.
+pub const ROLES: [&str; 1] = ["1580998315875770548"];
 
 pub struct Discord {
     webhook: String,
@@ -348,8 +348,8 @@ mod tests {
     fn roles_mentionnes() {
         let mut c = json!({"content": "**X** : 5 prêts"});
         mentionner(&mut c);
-        assert_eq!(c["content"], "<@&1580998315875770548> <@&1580995103257010277>\n**X** : 5 prêts");
-        assert_eq!(c["allowed_mentions"], json!({"parse": [], "roles": ["1580998315875770548", "1580995103257010277"]}));
+        assert_eq!(c["content"], "<@&1580998315875770548>\n**X** : 5 prêts");
+        assert_eq!(c["allowed_mentions"], json!({"parse": [], "roles": ["1580998315875770548"]}));
     }
 
     #[test]
