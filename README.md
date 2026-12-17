@@ -42,7 +42,7 @@ Limites de saisie : malus de retard **100 %/jour au maximum** (aussi appliqué a
 
 ## App web (installation sur le téléphone)
 
-Le-Continental s'installe comme une application, sans store : elle s'ouvre alors en plein écran depuis son icône (la perle bleue), sans barre d'adresse.
+Le-Continental s'installe comme une application, sans store : elle s'ouvre alors en plein écran depuis son icône (un jeton de casino doré, pour ne pas la confondre avec la perle noire de Black-Pearl), sans barre d'adresse.
 
 - **Android** (Chrome, Samsung Internet, Edge, Opera…) : un bandeau « Installe Le-Continental sur ton téléphone » apparaît sur la page de connexion et dans le Menu, avec un bouton **Installer**. Firefox : menu ⋮ puis « Installer ».
 - **iPhone / iPad** : le bandeau explique la marche à suivre (bouton **Partager**, puis « Sur l'écran d'accueil »).

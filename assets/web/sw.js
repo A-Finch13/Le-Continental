@@ -5,7 +5,7 @@
 // donc tout de suite). Le cache ne sert que quand le serveur est injoignable : la page « Hors ligne »
 // s'affiche alors à la place d'une erreur du navigateur.
 
-const CACHE = "le-continental-v1";
+const CACHE = "le-continental-v2"; // changer le numéro quand les fichiers en cache changent
 const COQUILLE = [
   "/hors-ligne.html",
   "/hors-ligne.js",

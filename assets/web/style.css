@@ -72,8 +72,9 @@ body::before {
   width: 30px;
   height: 30px;
   border-radius: 50%;
-  background: radial-gradient(circle at 32% 28%, #e0e7ff 0, #64748b 12%, #1e293b 40%, #020617 74%);
-  box-shadow: 0 0 22px rgba(59, 130, 246, 0.55), inset -3px -5px 8px rgba(0, 0, 0, 0.6);
+  /* Jeton doré de l'icône de l'app (Black-Pearl garde sa perle noire) : seul le jeton est cadré. */
+  background: url("/icone.svg") center / 171% no-repeat;
+  box-shadow: 0 0 18px rgba(245, 158, 11, 0.45);
 }
 
 .tabs { display: flex; gap: 4px; padding: 4px; border: 1px solid var(--border); border-radius: 999px; background: var(--glass); }

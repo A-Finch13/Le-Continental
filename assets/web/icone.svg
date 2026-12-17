@@ -1,23 +1,42 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <!-- Le-Continental : jeton de casino doré (Black-Pearl garde sa perle noire et bleue). -->
   <defs>
-    <radialGradient id="fond" cx="50%" cy="38%" r="75%">
-      <stop offset="0" stop-color="#1e3a8a"/>
-      <stop offset="0.55" stop-color="#0b1023"/>
-      <stop offset="1" stop-color="#040406"/>
+    <radialGradient id="fond" cx="50%" cy="40%" r="75%">
+      <stop offset="0" stop-color="#3a2a0c"/>
+      <stop offset="0.55" stop-color="#140f06"/>
+      <stop offset="1" stop-color="#050404"/>
     </radialGradient>
     <radialGradient id="halo" cx="50%" cy="50%" r="50%">
-      <stop offset="0.55" stop-color="#3b82f6" stop-opacity="0.55"/>
-      <stop offset="1" stop-color="#3b82f6" stop-opacity="0"/>
+      <stop offset="0.6" stop-color="#f59e0b" stop-opacity="0.45"/>
+      <stop offset="1" stop-color="#f59e0b" stop-opacity="0"/>
     </radialGradient>
-    <radialGradient id="perle" cx="32%" cy="28%" r="80%">
-      <stop offset="0" stop-color="#e0e7ff"/>
-      <stop offset="0.12" stop-color="#64748b"/>
-      <stop offset="0.4" stop-color="#1e293b"/>
-      <stop offset="0.74" stop-color="#020617"/>
+    <linearGradient id="or" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#fef3c7"/>
+      <stop offset="0.35" stop-color="#fbbf24"/>
+      <stop offset="0.75" stop-color="#b45309"/>
+      <stop offset="1" stop-color="#78350f"/>
+    </linearGradient>
+    <radialGradient id="centre" cx="40%" cy="35%" r="75%">
+      <stop offset="0" stop-color="#1c1917"/>
+      <stop offset="1" stop-color="#0a0908"/>
     </radialGradient>
   </defs>
   <rect width="512" height="512" fill="url(#fond)"/>
-  <circle cx="256" cy="256" r="190" fill="url(#halo)"/>
-  <circle cx="256" cy="256" r="128" fill="url(#perle)"/>
-  <circle cx="256" cy="256" r="127" fill="none" stroke="#93c5fd" stroke-opacity="0.35" stroke-width="3"/>
+  <circle cx="256" cy="256" r="200" fill="url(#halo)"/>
+  <!-- bord du jeton, avec ses 8 encoches -->
+  <circle cx="256" cy="256" r="150" fill="url(#or)"/>
+  <g fill="#0c0a09">
+    <rect x="243" y="106" width="26" height="34" rx="4"/>
+    <rect x="243" y="106" width="26" height="34" rx="4" transform="rotate(45 256 256)"/>
+    <rect x="243" y="106" width="26" height="34" rx="4" transform="rotate(90 256 256)"/>
+    <rect x="243" y="106" width="26" height="34" rx="4" transform="rotate(135 256 256)"/>
+    <rect x="243" y="106" width="26" height="34" rx="4" transform="rotate(180 256 256)"/>
+    <rect x="243" y="106" width="26" height="34" rx="4" transform="rotate(225 256 256)"/>
+    <rect x="243" y="106" width="26" height="34" rx="4" transform="rotate(270 256 256)"/>
+    <rect x="243" y="106" width="26" height="34" rx="4" transform="rotate(315 256 256)"/>
+  </g>
+  <!-- centre sombre, filet doré pointillé et C de Continental -->
+  <circle cx="256" cy="256" r="104" fill="url(#centre)"/>
+  <circle cx="256" cy="256" r="92" fill="none" stroke="#fbbf24" stroke-opacity="0.55" stroke-width="3" stroke-dasharray="6 9"/>
+  <path d="M302 210 A64 64 0 1 0 302 302" fill="none" stroke="url(#or)" stroke-width="24" stroke-linecap="round"/>
 </svg>
