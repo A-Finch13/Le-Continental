@@ -9,6 +9,7 @@ use std::time::{Duration, Instant};
 use serde_json::{json, Value};
 use tiny_http::{Header, Method, Request, Response};
 
+use crate::clients;
 use crate::comptes::{self, DemandeEnAttente};
 use crate::outils::{chaine_de, texte, vrai, Erreur, Objet};
 use crate::prets;
@@ -31,6 +32,7 @@ pub struct Config {
     pub prets: PathBuf,
     pub comptes: PathBuf,
     pub reglages: PathBuf,
+    pub badges: PathBuf,
     pub cle_session: Vec<u8>,
     pub derriere_proxy: bool,
     pub synchro: Option<&'static Synchro>,
@@ -244,6 +246,7 @@ fn get(ctx: &Contexte) -> Rep {
     match ctx.chemin.as_str() {
         "/api/moi" => json_rep(200, &comptes::public(&c), None),
         "/api/prets" => executer(200, prets::lister(&ctx.cfg.prets, &c)),
+        "/api/clients" => executer(200, clients::lister(&ctx.cfg.prets, &ctx.cfg.badges, &c)),
         "/api/reglages" => json_rep(200, &Value::Object(reglages::charger(&ctx.cfg.reglages, chaine_de(&c, "id"))), None),
         "/api/synchro" => json_rep(200, &etat_synchro(ctx.cfg, &c), None),
         "/api/comptes" => {
@@ -342,6 +345,12 @@ fn post(ctx: &Contexte, corps: Option<Vec<u8>>) -> Rep {
             }
             let plafond = reglages::plafond(&cfg.reglages, &id_compte);
             return executer(200, prets::importer_black_pearl(&cfg.prets, donnees.get("prets"), &c, plafond, false));
+        }
+        "/api/clients/badge" => {
+            if !admin {
+                return erreur(403, "Réservé à l'admin.");
+            }
+            return executer(200, clients::attribuer(&cfg.badges, &donnees, &c));
         }
         "/api/comptes" => {
             if !admin {

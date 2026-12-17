@@ -8,6 +8,8 @@ const formulaire = $("formulaire");
 let moi = null;
 let prets = [];
 let comptes = [];
+let clients = {}; // badges des clients, par pseudo en minuscules (calculés par le serveur)
+let conditions = null; // seuils des badges
 let filtrePrets = "";
 let filtreComptes = "";
 
@@ -235,6 +237,7 @@ formulaire.addEventListener("reset", () =>
   setTimeout(() => {
     appliquerReglages();
     majApercu();
+    majFicheClient();
     afficherMessage($("message"), "");
   })
 );
@@ -324,6 +327,80 @@ $("alertes").addEventListener("click", (e) => {
   location.hash = "historique";
 });
 
+// ---------- Badges des clients (Nouveau client, Fidèle, VIP, Signalé) ----------
+// Fidèle et VIP sont donnés à la main par l'admin (le groupe décide). Dès qu'un client remplit les
+// conditions, il a le badge « en validation » (vu par tous) jusqu'à la décision. Nouveau client et
+// Signalé sont automatiques. Admin et banquiers voient en plus la progression. Tout est calculé par le serveur ; les seuils sont dans src/clients.rs.
+
+let voitEligibilite = false;
+const clientDe = (pseudo) => clients[pseudo.trim().toLowerCase()];
+// 45 000 -> « 45k » (arrondi vers le bas : on n'annonce pas un seuil pas encore atteint).
+const enK = (v) => `${String(Math.floor(v / 100) / 10).replace(".", ",")}k`;
+const jours1 = (v) => `${String(Math.round(Math.abs(v) * 10) / 10).replace(".", ",")} j`;
+const tag = (classe, texte, titre) => `<span class="tag tag-${classe}" title="${titre}">${texte}</span>`;
+const NOMS_BADGES = { fidele: "Fidèle", vip: "VIP" };
+
+function progressionFidele(d) {
+  const C = conditions;
+  return tag("progres",
+    `Fidèle ${Math.min(d.prets, C.fidele_prets)}/${C.fidele_prets} prêts · ${enK(Math.min(d.emprunte, C.fidele_montant))}/${enK(C.fidele_montant)}`,
+    `Conditions pour Fidèle : ${C.fidele_prets} prêts et ${montant(C.fidele_montant)} empruntées au total`);
+}
+
+function progressionVip(d) {
+  const C = conditions;
+  const avance = d.avance_moyenne === null ? "" : ` · ${d.avance_moyenne < 0 ? "-" : ""}${jours1(d.avance_moyenne)}/${C.vip_avance_jours} j`;
+  return tag("progres",
+    `VIP ${Math.min(d.prets, C.vip_prets)}/${C.vip_prets} prêts · ${enK(Math.min(d.emprunte, C.vip_montant))}/${enK(C.vip_montant)}${avance}`,
+    `Conditions pour VIP : ${C.vip_prets} prêts, ${montant(C.vip_montant)} empruntées et remboursé en moyenne ${C.vip_avance_jours} jours avant l'échéance`);
+}
+
+// complet = fiche du client (Menu, Admin) ; sinon les cartes de l'Historique (sans « Nouveau client »
+// ni la progression vers VIP).
+function badgesClient(c, complet = true) {
+  if (!c || !conditions) return "";
+  const C = conditions;
+  const d = c.detail;
+  const badges = [];
+  if (c.signale) badges.push(tag("signale", "Signalé", `Un prêt impayé plus de ${C.signalement_jours} jours après l'échéance`));
+  if (c.badge === "vip") badges.push(tag("vip", "VIP", "Client VIP"));
+  else if (c.badge === "fidele") badges.push(tag("fidele", "Fidèle", "Client fidèle"));
+  if (c.en_validation) {
+    badges.push(tag("validation", `${NOMS_BADGES[c.en_validation]} · en validation`,
+      "Conditions remplies : en attente de la décision des banquiers"));
+  } else if (voitEligibilite && d && !c.signale) {
+    if (!c.badge) badges.push(progressionFidele(d));
+    else if (c.badge === "fidele" && complet) badges.push(progressionVip(d));
+  }
+  if (complet && c.nouveau && !c.signale) badges.push(tag("nouveau", "Nouveau client", "Aucun prêt encore remboursé"));
+  return badges.join("");
+}
+
+// Fiche du client sous le pseudo, pendant la saisie d'un prêt.
+function majFicheClient() {
+  const fiche = $("fiche-client");
+  const pseudo = formulaire.pseudo.value.trim();
+  fiche.hidden = !pseudo || !conditions;
+  if (fiche.hidden) return;
+  const c = clientDe(pseudo);
+  if (!c) {
+    fiche.innerHTML = `${tag("nouveau", "Nouveau client", "Aucun prêt encore remboursé")}<span class="fiche-stat">Aucun prêt enregistré pour ce pseudo.</span>`;
+    return;
+  }
+  const d = c.detail;
+  const stat = (valeur, texte) => `<span class="fiche-stat"><b>${valeur}</b> ${texte}</span>`;
+  const stats = !d ? [] : [
+    stat(d.prets, d.prets > 1 ? "prêts" : "prêt"),
+    stat(montant(d.emprunte), "empruntées au total"),
+    d.avance_moyenne === null ? "" :
+      stat(jours1(d.avance_moyenne), d.avance_moyenne >= 0 ? "d'avance en moyenne" : "de retard en moyenne"),
+    d.en_retard ? stat(d.en_retard, d.en_retard > 1 ? "prêts en retard" : "prêt en retard") : "",
+  ];
+  fiche.innerHTML = badgesClient(c) + stats.join("");
+}
+
+formulaire.pseudo.addEventListener("input", majFicheClient);
+
 // ---------- Historique : cartes des prêts ----------
 
 function sousTitre(p) {
@@ -342,6 +419,7 @@ function cartePret(p, voitTout) {
         <span class="avatar">${echapper(p.pseudo.charAt(0))}</span>
         <div class="loan-who">
           <strong>${echapper(p.pseudo)}</strong>
+          <span class="tags">${badgesClient(clientDe(p.pseudo), false)}</span>
           <span>${sousTitre(p)}${moi.role === "admin" && p.bp_id ? ' · <span class="source">Black-Pearl</span>' : ""}</span>
         </div>
         <span class="badge ${p.statut}">${STATUTS[p.statut]}</span>
@@ -550,8 +628,12 @@ brancherFiltres($("filtres-prets"), (f) => {
 });
 
 async function chargerPrets() {
-  prets = await api("GET", "/api/prets");
+  const [liste, badges] = await Promise.all([api("GET", "/api/prets"), api("GET", "/api/clients")]);
+  prets = liste;
+  ({ clients, conditions, voit_progression: voitEligibilite } = badges);
   afficherPrets();
+  majFicheClient();
+  if (moi.role === "admin") afficherClientsAdmin();
 }
 
 // ---------- Synchro automatique depuis Black-Pearl ----------
@@ -789,6 +871,85 @@ brancherFiltres($("filtres-comptes"), (f) => {
 });
 
 // ---------- Démarrage ----------
+
+// ---------- Admin : badges des clients (Fidèle et VIP donnés à la main) ----------
+
+let filtreClients = "a-decider";
+let clientsAffiches = [];
+
+function carteClient(c, i) {
+  const d = c.detail;
+  const avance = !d || d.avance_moyenne === null ? "—"
+    : `${jours1(d.avance_moyenne)} ${d.avance_moyenne >= 0 ? "d'avance" : "de retard"}`;
+  const decision = c.decide_par
+    ? `<div><dt>Décision</dt><dd>${c.refuse ? `${NOMS_BADGES[c.refuse]} refusé` : `${NOMS_BADGES[c.badge]} donné`}<small>par ${echapper(c.decide_par)}, le ${dateCourte(c.decide_le)}</small></dd></div>` : "";
+  const choix = [["", "Aucun badge"], ["fidele", "Fidèle"], ["vip", "VIP"]];
+  if (c.en_validation) choix.push(["refuse", `Refuser le passage ${NOMS_BADGES[c.en_validation]}`]);
+  const options = choix
+    .map(([v, t]) => `<option value="${v}"${(c.badge || "") === v ? " selected" : ""}>${t}</option>`).join("");
+  return `
+    <article class="card loan">
+      <div class="loan-head">
+        <span class="avatar">${echapper(c.pseudo.charAt(0))}</span>
+        <div class="loan-who">
+          <strong>${echapper(c.pseudo)}</strong>
+          <span class="tags">${badgesClient(c)}</span>
+        </div>
+      </div>
+      <dl class="infos">
+        <div><dt>Prêts</dt><dd>${d ? d.prets : "—"}</dd></div>
+        <div><dt>Emprunté</dt><dd>${d ? chiffre(d.emprunte) : "—"}<small>${UNITE}</small></dd></div>
+        <div><dt>En moyenne</dt><dd>${avance}</dd></div>
+        ${decision}
+      </dl>
+      <div class="loan-actions">
+        <span class="input-wrap"><select data-i="${i}" aria-label="Badge de ${echapper(c.pseudo)}">${options}</select></span>
+      </div>
+    </article>`;
+}
+
+const aDecider = (c) => Boolean(c.en_validation);
+
+function afficherClientsAdmin() {
+  const tous = Object.values(clients);
+  $("compteur-a-decider").textContent = tous.filter(aDecider).length;
+  const recherche = $("recherche-client").value.trim().toLowerCase();
+  clientsAffiches = tous
+    .filter((c) => c.pseudo.toLowerCase().includes(recherche))
+    .filter((c) => filtreClients === "a-decider" ? aDecider(c) : !filtreClients || c.badge === filtreClients)
+    .sort((a, b) => (b.detail?.emprunte ?? 0) - (a.detail?.emprunte ?? 0));
+  $("liste-clients").innerHTML = clientsAffiches.map(carteClient).join("");
+  $("vide-clients").hidden = clientsAffiches.length > 0;
+  $("vide-clients").textContent = filtreClients === "a-decider" && !recherche
+    ? "Aucun client en validation : personne de nouveau ne remplit les conditions."
+    : "Aucun client pour cette recherche.";
+}
+
+$("liste-clients").addEventListener("change", async (e) => {
+  const c = clientsAffiches[Number(e.target.dataset.i)];
+  if (!c) return;
+  const choix = e.target.value;
+  // Refuser : le badge actuel est gardé, le passage en validation est refusé.
+  // Donner un badge : un refus de VIP reste valable tant que VIP n'est pas donné.
+  const corps = choix === "refuse"
+    ? { pseudo: c.pseudo, badge: c.badge || "", refuse: c.en_validation }
+    : { pseudo: c.pseudo, badge: choix, refuse: c.refuse === "vip" && choix !== "vip" ? "vip" : "" };
+  try {
+    await api("POST", "/api/clients/badge", corps);
+    afficherMessage($("message-clients"),
+      choix === "refuse" ? `Passage ${NOMS_BADGES[c.en_validation]} refusé pour ${c.pseudo}.`
+        : choix ? `${c.pseudo} est maintenant ${NOMS_BADGES[choix]}.` : `Badge de ${c.pseudo} retiré.`, "ok");
+    await chargerPrets();
+  } catch (err) {
+    afficherMessage($("message-clients"), err.message, "erreur");
+    afficherClientsAdmin();
+  }
+});
+$("recherche-client").addEventListener("input", afficherClientsAdmin);
+brancherFiltres($("filtres-clients"), (f) => {
+  filtreClients = f;
+  afficherClientsAdmin();
+});
 
 async function demarrer() {
   moi = await api("GET", "/api/moi");

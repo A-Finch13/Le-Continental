@@ -38,6 +38,19 @@ L'onglet ouvert est gardé dans l'adresse (`#menu`, `#historique`, `#admin`).
 
 **Guide** : une visite guidée sur les vrais éléments de la page. À chaque étape, le guide ouvre le bon onglet, fait défiler jusqu'à l'élément expliqué, l'entoure (le reste s'assombrit) et affiche une bulle à côté ; les étapes s'adaptent au rôle (prêteur, banquier, admin) et à ce qui existe (un vrai prêt sert d'exemple). Elle est **obligatoire jusqu'au bout la première fois** pour chaque compte (enregistré sur le serveur, champ `guide_fait`) : pas de « Passer » ni d'Échap tant qu'elle n'a pas été terminée. Ensuite, le bouton **Guide**, en haut, la relance quand on veut (et là on peut la quitter).
 
+**Badges des clients** (comme dans Black-Pearl). **Fidèle** et **VIP** sont décidés par le groupe de banquiers et **donnés à la main par l'admin**. Dès qu'un client franchit une étape, il reçoit tout seul le badge **« Fidèle · en validation »** ou **« VIP · en validation »**, vu par tout le monde, jusqu'à la décision. L'admin décide dans **Admin › Badges des clients** (filtres En validation, Fidèles, VIP, Tous ; un menu par client : Aucun badge, Fidèle, VIP, ou « Refuser le passage » : le badge en validation disparaît alors, sans rien donner).
+
+| Badge | Quand |
+|---|---|
+| **Fidèle · en validation** | au moins **5 prêts** et **60 000 perles** empruntées au total, sans badge encore donné ni refusé |
+| **VIP · en validation** | au moins **20 prêts**, **200 000 perles** empruntées, et remboursé en moyenne au moins **3 jours avant l'échéance** (sur les prêts remboursés ; un retard compte en négatif), VIP pas encore donné ni refusé |
+| **Fidèle** / **VIP** | donné par l'admin |
+| **Fidèle 2/5 prêts · 25k/60k** | progression (admin et banquiers) |
+| **Nouveau client** | automatique : aucun prêt encore remboursé |
+| **Signalé** | automatique : un prêt impayé plus de 7 jours après l'échéance (le client ne passe alors plus en validation ; un badge déjà donné reste, à retirer à la main si le groupe le décide) |
+
+Tout est calculé sur **tous** les prêts du client, quel que soit le banquier ou le prêteur qui les a faits (pseudo sans tenir compte des majuscules). Les badges s'affichent sur les cartes de l'Historique et, dans le Menu, sur la fiche du client qui apparaît en tapant son pseudo. Un prêteur voit tous les badges, mais pas la progression, et les chiffres seulement des clients à qui il a prêté. Les décisions (badge donné ou passage refusé, par qui, quand) sont gardées dans `badges.json` ; les seuils sont dans `CONDITIONS` (`src/clients.rs`).
+
 Limites de saisie : malus de retard **100 %/jour au maximum** (aussi appliqué au calcul des anciens prêts et de ceux de Black-Pearl), taux d'intérêt 1000 % au maximum.
 
 ## App web (installation sur le téléphone)
@@ -125,7 +138,7 @@ Les mises à jour se font avec la même commande : rien n'est redemandé, les do
 | Sur le serveur | |
 |---|---|
 | `/opt/le-continental` | le programme et les scripts d'installation |
-| `/var/lib/le-continental` | les données (comptes, prêts, réglages) |
+| `/var/lib/le-continental` | les données (comptes, prêts, réglages, badges des clients) |
 | `/etc/le-continental/le-continental.env` | réglages du service (écoute sur `127.0.0.1:8791` seulement) |
 | service `le-continental-tailscale` | le deuxième Tailscale (mode userspace : ne touche ni au réseau ni au DNS du serveur) |
 
@@ -144,6 +157,7 @@ src/
   comptes.rs                comptes, mots de passe et sessions
   reglages.rs               réglages de chaque compte
   synchro.rs                synchro automatique depuis Black-Pearl
+  clients.rs                badges des clients (en validation, Fidèle et VIP donnés par l'admin, Signalé)
   outils.rs                 fichiers JSON, dates, saisies
 assets/web/                 pages : index.html, login.html, style.css, app.js, login.js (incluses dans le programme)
 deploy.ps1                  déploiement sur le serveur (depuis Windows)

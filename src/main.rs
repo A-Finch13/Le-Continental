@@ -5,7 +5,7 @@
 //! Créer le compte admin, ou lui redonner un mot de passe :
 //!     le-continental admin <identifiant>
 //!
-//! Données dans LC_DATA (défaut : ./data) : prets.json, comptes.json, reglages.json, session.key.
+//! Données dans LC_DATA (défaut : ./data) : prets.json, comptes.json, reglages.json, badges.json, session.key.
 //!
 //! Variables d'environnement facultatives :
 //!     LC_BIND        adresse:port d'écoute (défaut 127.0.0.1:8091)
@@ -15,6 +15,7 @@
 //!     LC_NO_BROWSER  1 = ne pas ouvrir le navigateur au démarrage
 //!     LC_BP_*        synchro automatique depuis Black-Pearl (voir synchro.rs)
 
+mod clients;
 mod comptes;
 mod outils;
 mod pret;
@@ -123,6 +124,7 @@ fn main() {
         prets: fichiers.0,
         comptes: fichiers.1,
         reglages: fichiers.2,
+        badges: dossier.join("badges.json"),
         cle_session,
         derriere_proxy: var("LC_PROXY") == "1",
         synchro,

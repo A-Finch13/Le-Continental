@@ -177,6 +177,12 @@ pub fn peut_gerer(compte: &Objet, pret: &Objet) -> bool {
     VOIT_TOUT.contains(&comptes::role(compte)) || chaine_de(pret, "auteur") == chaine_de(compte, "id")
 }
 
+/// Tous les prêts, sans tri ni calcul (pour les badges des clients).
+pub fn tous(chemin: &Path) -> Result<Vec<Objet>, Erreur> {
+    let _verrou = VERROU.lock().unwrap();
+    charger(chemin)
+}
+
 pub fn lister(chemin: &Path, compte: &Objet) -> Result<Value, Erreur> {
     let mut prets = {
         let _verrou = VERROU.lock().unwrap();

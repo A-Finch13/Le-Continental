@@ -101,6 +101,7 @@
               </span>
             </label>
           </div>
+          <div id="fiche-client" class="fiche" aria-live="polite" hidden></div>
 
           <details id="conditions" class="conditions">
             <summary>
@@ -343,6 +344,23 @@
       <p class="message" id="message-comptes" role="status"></p>
       <div id="liste-comptes" class="cards"></div>
       <p id="vide-comptes" class="empty" hidden>Aucun compte pour cette recherche.</p>
+
+      <h2 class="titre-section">Badges des clients</h2>
+      <p class="small aide-badges">Dès qu'un client remplit les conditions, il reçoit le badge « en validation » (Fidèle : 5 prêts et 60 000 perles ; VIP : 20 prêts, 200 000 perles et remboursé en moyenne 3 jours avant l'échéance). Une fois la décision du groupe prise, donne-lui le badge ou refuse le passage.</p>
+      <div class="toolbar">
+        <span class="input-wrap search">
+          <input id="recherche-client" type="search" placeholder="Rechercher un client…" autocomplete="off" aria-label="Rechercher un client">
+        </span>
+        <div class="filters" id="filtres-clients" role="group" aria-label="Filtrer les clients">
+          <button type="button" class="chip on" data-filtre="a-decider">En validation <span class="compte-chip" id="compteur-a-decider">0</span></button>
+          <button type="button" class="chip" data-filtre="fidele">Fidèles</button>
+          <button type="button" class="chip" data-filtre="vip">VIP</button>
+          <button type="button" class="chip" data-filtre="">Tous</button>
+        </div>
+      </div>
+      <p class="message" id="message-clients" role="status"></p>
+      <div id="liste-clients" class="cards"></div>
+      <p id="vide-clients" class="empty" hidden></p>
     </section>
   </main>
 
