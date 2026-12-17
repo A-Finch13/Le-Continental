@@ -1,0 +1,24 @@
+[package]
+name = "le-continental"
+version = "2.0.0"
+edition = "2021"
+description = "Le-Continental : enregistrement de prêts (comptes, conditions, synchro Black-Pearl), serveur web léger."
+license = "MIT"
+
+[dependencies]
+# Serveur HTTP minimal et synchrone (pas de runtime async) : très peu de mémoire.
+tiny_http = "0.12"
+serde_json = { version = "1", features = ["preserve_order"] }
+chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
+sha2 = "0.10"
+hmac = "0.12"
+pbkdf2 = "0.12"
+getrandom = "0.2"
+rpassword = "7"
+
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1
+strip = true
+panic = "abort"

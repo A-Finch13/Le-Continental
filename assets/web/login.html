@@ -1,0 +1,73 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#040406">
+  <meta name="color-scheme" content="dark">
+  <title>Le-Continental · Connexion</title>
+  <link rel="stylesheet" href="/style.css">
+  <script src="/login.js" defer></script>
+</head>
+<body class="page-login">
+  <div class="glow glow-a" aria-hidden="true"></div>
+  <main>
+    <section class="card login">
+      <div class="logo">
+        <span class="jeton" aria-hidden="true"></span>
+        <strong>Le-Continental</strong>
+      </div>
+
+      <nav class="tabs" id="onglets-connexion" role="tablist" aria-label="Connexion">
+        <button type="button" role="tab" data-vue="connexion" aria-selected="true">Se connecter</button>
+        <button type="button" role="tab" data-vue="demande" aria-selected="false">Demander un compte</button>
+      </nav>
+
+      <form id="connexion" novalidate>
+        <label class="field">
+          <span class="label">Identifiant</span>
+          <span class="input-wrap leger"><input name="identifiant" autocomplete="username" autocapitalize="none" required autofocus></span>
+        </label>
+        <label class="field">
+          <span class="label">Mot de passe</span>
+          <span class="input-wrap leger"><input name="mot_de_passe" type="password" autocomplete="current-password" required></span>
+        </label>
+        <button type="submit" class="btn primary">Se connecter</button>
+        <p class="message erreur" id="message" role="status"></p>
+      </form>
+
+      <form id="demande" novalidate hidden>
+        <label class="field">
+          <span class="label">Identifiant <span class="small">(3 à 32 caractères : lettres, chiffres, . _ -)</span></span>
+          <span class="input-wrap leger"><input name="identifiant" maxlength="32" autocomplete="username" autocapitalize="none" required></span>
+        </label>
+        <label class="field">
+          <span class="label">Je demande un compte</span>
+          <span class="input-wrap">
+            <select name="role">
+              <option value="preteur">Prêteur : j'enregistre mes propres prêts</option>
+              <option value="banquier">Banquier : je vois et gère tous les prêts</option>
+            </select>
+          </span>
+        </label>
+        <div class="fields">
+          <label class="field">
+            <span class="label">Mot de passe <span class="small">(8 min.)</span></span>
+            <span class="input-wrap leger"><input name="mot_de_passe" type="password" autocomplete="new-password" required></span>
+          </label>
+          <label class="field">
+            <span class="label">Encore une fois</span>
+            <span class="input-wrap leger"><input name="confirmation" type="password" autocomplete="new-password" required></span>
+          </label>
+        </div>
+        <label class="field">
+          <span class="label">Message pour l'admin <span class="small">(facultatif)</span></span>
+          <span class="input-wrap leger"><input name="message" maxlength="200" placeholder="Qui tu es, pourquoi ce compte"></span>
+        </label>
+        <button type="submit" class="btn primary">Envoyer la demande</button>
+        <p class="message" id="message-demande" role="status"></p>
+      </form>
+    </section>
+  </main>
+</body>
+</html>

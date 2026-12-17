@@ -1,0 +1,999 @@
+// Le-Continental : onglets Menu (saisie), Historique (cartes des prêts) et Admin (comptes).
+
+const UNITE = "perles"; // monnaie affichée à côté des montants
+
+const $ = (id) => document.getElementById(id);
+const formulaire = $("formulaire");
+
+let moi = null;
+let prets = [];
+let comptes = [];
+let filtrePrets = "";
+let filtreComptes = "";
+
+// ---------- Outils ----------
+
+const nombre = (texte) => parseFloat(String(texte).replace(",", ".").replace(/\s/g, ""));
+const entierSuperieur = (v) => Math.ceil(v - 1e-9); // même arrondi que pret.py
+const chiffre = (v) => Math.round(v).toLocaleString("fr-FR");
+const montant = (v) => `${chiffre(v)} ${UNITE}`;
+const jourISO = (d) => new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 10);
+const dateDe = (iso) => new Date(iso.slice(0, 10) + "T00:00:00");
+const dateCourte = (iso) => dateDe(iso).toLocaleDateString("fr-FR", { day: "numeric", month: "short" });
+const dateLongue = (iso) => dateDe(iso).toLocaleDateString("fr-FR", { day: "numeric", month: "long", year: "numeric" });
+const pluriel = (n, mot) => `${n} ${mot}${n > 1 ? "s" : ""}`;
+const ROLES = { admin: "Admin", banquier: "Banquier", preteur: "Prêteur" };
+const STATUTS = { en_cours: "En cours", en_retard: "En retard", rembourse: "Remboursé" };
+
+function echapper(texte) {
+  const div = document.createElement("div");
+  div.textContent = texte ?? "";
+  return div.innerHTML;
+}
+
+async function api(methode, adresse, corps) {
+  const reponse = await fetch(adresse, {
+    method: methode,
+    headers: corps ? { "Content-Type": "application/json" } : {},
+    body: corps ? JSON.stringify(corps) : undefined,
+  });
+  if (reponse.status === 401 && adresse !== "/api/moi/mot-de-passe") {
+    location.href = "/login.html"; // session expirée ou compte désactivé
+    throw new Error("Connexion nécessaire.");
+  }
+  const donnees = await reponse.json().catch(() => ({}));
+  if (!reponse.ok) throw new Error(donnees.erreur || "Erreur du serveur.");
+  return donnees;
+}
+
+function afficherMessage(element, texte, type) {
+  element.textContent = texte;
+  element.className = "message " + (type || "");
+}
+
+// Deuxième clic pour confirmer (pas de boîte de dialogue).
+function confirme(bouton, rafraichir) {
+  if (bouton.classList.contains("confirm")) return true;
+  bouton.classList.add("confirm");
+  bouton.textContent = "Confirmer ?";
+  setTimeout(rafraichir, 3000);
+  return false;
+}
+
+// Filtres en pastilles : une seule allumée à la fois.
+function brancherFiltres(groupe, choisir) {
+  groupe.addEventListener("click", (e) => {
+    const chip = e.target.closest(".chip");
+    if (!chip) return;
+    groupe.querySelectorAll(".chip").forEach((c) => c.classList.toggle("on", c === chip));
+    choisir(chip.dataset.filtre);
+  });
+}
+
+document.querySelectorAll("[data-unite]").forEach((el) => (el.textContent = UNITE));
+
+// ---------- Onglets ----------
+
+const VUES = ["menu", "historique", "admin"];
+const onglets = document.querySelectorAll(".tabs [data-vue]");
+
+function vueDemandee() {
+  const vue = location.hash.slice(1);
+  if (!VUES.includes(vue) || (vue === "admin" && moi.role !== "admin")) return "menu";
+  return vue;
+}
+
+function montrerVue() {
+  const vue = vueDemandee();
+  onglets.forEach((b) => b.setAttribute("aria-selected", String(b.dataset.vue === vue)));
+  VUES.forEach((v) => ($("vue-" + v).hidden = v !== vue));
+}
+
+onglets.forEach((b) =>
+  b.addEventListener("click", () => {
+    location.hash = b.dataset.vue; // garde l'onglet au rechargement de la page
+    window.scrollTo(0, 0);
+  })
+);
+window.addEventListener("hashchange", montrerVue);
+
+// ---------- Session ----------
+
+$("deconnexion").addEventListener("click", async () => {
+  await api("POST", "/api/deconnexion", {}).catch(() => {});
+  location.href = "/login.html";
+});
+
+$("bouton-mdp").addEventListener("click", () => {
+  $("form-mdp").hidden = !$("form-mdp").hidden;
+  if (!$("form-mdp").hidden) $("form-mdp").actuel.focus();
+});
+$("fermer-mdp").addEventListener("click", () => ($("form-mdp").hidden = true));
+
+$("form-mdp").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const form = e.target;
+  try {
+    await api("POST", "/api/moi/mot-de-passe", Object.fromEntries(new FormData(form)));
+    form.reset();
+    afficherMessage($("message-mdp"), "Mot de passe changé. Tes autres sessions sont déconnectées.", "ok");
+  } catch (err) {
+    afficherMessage($("message-mdp"), err.message, "erreur");
+  }
+});
+
+// ---------- Menu : saisie d'un prêt ----------
+
+let reglages = { taux: null, malus: null, delai: 7, plafond: 15 };
+const pourcent = (v) => `${Number(v).toLocaleString("fr-FR")} %`;
+const enTexte = (v) => (v === null || v === undefined ? "" : String(v).replace(".", ","));
+const lire = (champ) => (champ.value.trim() === "" ? null : nombre(champ.value));
+const joursEntre = (a, b) => Math.round((dateDe(b) - dateDe(a)) / 86400000);
+const plusJours = (iso, n) => jourISO(new Date(dateDe(iso).getTime() + n * 86400000));
+
+// Même règle que pret.py : le malus s'ajoute chaque jour de retard, plafonné.
+const tauxEnRetard = (taux, malus, jours, plafond) =>
+  jours <= 0 || malus <= 0 ? taux : Math.min(taux + malus * jours, Math.max(taux, plafond));
+const aRembourser = (capital, taux) => {
+  const c = entierSuperieur(capital);
+  const interets = entierSuperieur((c * taux) / 100);
+  return { capital: c, interets, total: c + interets };
+};
+
+// Pré-remplit le formulaire avec les réglages du compte.
+function appliquerReglages() {
+  formulaire.taux.value = enTexte(reglages.taux);
+  $("taux-curseur").value = Math.min(reglages.taux ?? 0, 50);
+  formulaire.malus.value = enTexte(reglages.malus);
+  const aujourdhui = jourISO(new Date());
+  formulaire.date_pret.value = aujourdhui;
+  formulaire.date_rendu.value = plusJours(aujourdhui, reglages.delai ?? 7);
+  // Le bouton d'échéance qui correspond au délai par défaut est mis en avant.
+  document.querySelectorAll(".presets [data-jours]").forEach((b) =>
+    b.classList.toggle("defaut", Number(b.dataset.jours) === reglages.delai)
+  );
+  // Conditions repliées si les réglages donnent un taux, sinon ouvertes pour le saisir.
+  $("conditions").open = reglages.taux === null || reglages.taux === undefined;
+}
+
+function remplirFormReglages() {
+  const f = $("form-reglages");
+  for (const cle of ["taux", "malus", "delai", "plafond"]) f[cle].value = enTexte(reglages[cle]);
+}
+
+// Résumé du bloc « Conditions » replié : taux, malus et date de rendu.
+function majResumeConditions() {
+  const taux = lire(formulaire.taux);
+  const malus = lire(formulaire.malus);
+  const tauxOk = taux !== null && taux >= 0;
+  $("res-taux").textContent = tauxOk ? pourcent(taux) : "à définir";
+  $("res-taux").parentElement.classList.toggle("manque", !tauxOk);
+  $("res-malus").textContent = malus > 0 ? `+ ${pourcent(malus)}/j (max ${pourcent(reglages.plafond ?? 15)})` : "aucun";
+  const { date_pret: debut, date_rendu: rendu } = formulaire;
+  const renduOk = debut.value && rendu.value && rendu.value >= debut.value;
+  $("res-rendu").textContent = renduOk ? `${dateCourte(rendu.value)} (${joursEntre(debut.value, rendu.value)} j)` : "à définir";
+  $("res-rendu").parentElement.classList.toggle("manque", !renduOk);
+}
+
+function majApercu() {
+  majResumeConditions();
+  const { date_pret: debut, date_rendu: rendu } = formulaire;
+  if (debut.value && rendu.value) {
+    const jours = joursEntre(debut.value, rendu.value);
+    $("apercu-echeance").textContent =
+      jours < 0 ? "avant la date du prêt !" : `${dateLongue(rendu.value)} · ${pluriel(jours, "jour")}`;
+  } else {
+    $("apercu-echeance").textContent = "—";
+  }
+
+  const capital = lire(formulaire.capital);
+  const taux = lire(formulaire.taux);
+  const malus = lire(formulaire.malus) ?? 0;
+  if (!(capital > 0) || !(taux >= 0) || !(malus >= 0)) {
+    $("total").textContent = "0";
+    $("barre-capital").style.width = "100%";
+    $("barre-interets").style.width = "0%";
+    for (const id of ["apercu-capital", "apercu-interets", "apercu-malus"]) $(id).textContent = "—";
+    return;
+  }
+  const r = aRembourser(capital, taux);
+  $("total").textContent = chiffre(r.total);
+  const part = r.total > 0 ? (r.interets / r.total) * 100 : 0;
+  $("barre-capital").style.width = `${100 - part}%`;
+  $("barre-interets").style.width = `${part}%`;
+  $("apercu-capital").textContent = montant(r.capital);
+  $("apercu-interets").textContent = `+ ${montant(r.interets)} (${pourcent(taux)})`;
+
+  const plafond = reglages.plafond ?? 15;
+  const tauxMax = tauxEnRetard(taux, malus, 100000, plafond);
+  if (malus > 100) {
+    $("apercu-malus").textContent = "malus trop élevé : 100 %/jour au maximum";
+  } else if (malus > 0 && tauxMax > taux) {
+    const joursMax = Math.ceil((tauxMax - taux) / malus);
+    $("apercu-malus").textContent =
+      `${pourcent(tauxEnRetard(taux, malus, 1, plafond))} à J+1 … max ${pourcent(tauxMax)} dès J+${joursMax} ` +
+      `(${montant(aRembourser(capital, tauxMax).total)})`;
+  } else {
+    $("apercu-malus").textContent = "aucun malus";
+  }
+}
+
+// Curseur et champ du taux synchronisés.
+$("taux-curseur").addEventListener("input", () => {
+  formulaire.taux.value = $("taux-curseur").value.replace(".", ",");
+  majApercu();
+});
+formulaire.taux.addEventListener("input", () => {
+  const taux = lire(formulaire.taux);
+  if (taux !== null && !Number.isNaN(taux)) $("taux-curseur").value = Math.min(taux, 50);
+});
+
+formulaire.addEventListener("input", (e) => {
+  if (e.target !== $("taux-curseur")) majApercu();
+});
+formulaire.addEventListener("reset", () =>
+  setTimeout(() => {
+    appliquerReglages();
+    majApercu();
+    afficherMessage($("message"), "");
+  })
+);
+
+// Boutons d'échéance rapide : date de rendu = date du prêt + N jours.
+document.querySelector(".presets").addEventListener("click", (e) => {
+  const chip = e.target.closest("[data-jours]");
+  if (!chip) return;
+  formulaire.date_rendu.value = plusJours(formulaire.date_pret.value || jourISO(new Date()), Number(chip.dataset.jours));
+  majApercu();
+});
+
+formulaire.addEventListener("submit", async (e) => {
+  e.preventDefault();
+  if (lire(formulaire.taux) === null) {
+    $("conditions").open = true; // le taux est dans le bloc replié
+    afficherMessage($("message"), "Taux d'intérêt : obligatoire.", "erreur");
+    formulaire.taux.focus();
+    return;
+  }
+  try {
+    const pret = await api("POST", "/api/prets", Object.fromEntries(new FormData(formulaire)));
+    formulaire.reset();
+    setTimeout(() =>
+      afficherMessage($("message"), `Prêt à ${pret.pseudo} enregistré : ${montant(pret.a_rembourser)} à rembourser. Il est dans l'Historique.`, "ok")
+    );
+    await chargerPrets();
+  } catch (err) {
+    afficherMessage($("message"), err.message, "erreur");
+  }
+});
+
+// Réglages du compte : appliqués tout de suite au formulaire (pseudo, somme et note gardés).
+$("form-reglages").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const bouton = e.target.querySelector("[type=submit]");
+  bouton.disabled = true;
+  try {
+    reglages = await api("POST", "/api/reglages", Object.fromEntries(new FormData(e.target)));
+    remplirFormReglages();
+    appliquerReglages();
+    majApercu();
+    afficherMessage($("message-reglages"), "Réglages enregistrés : ils sont appliqués au formulaire.", "ok");
+  } catch (err) {
+    afficherMessage($("message-reglages"), err.message, "erreur");
+  } finally {
+    bouton.disabled = false;
+  }
+});
+
+async function chargerReglages() {
+  reglages = await api("GET", "/api/reglages");
+  remplirFormReglages();
+  appliquerReglages();
+  majApercu();
+}
+
+// Alertes du Menu : prêts en retard, et à rendre aujourd'hui ou demain.
+function afficherAlertes() {
+  const noms = (liste) => liste.map((p) => echapper(p.pseudo)).join(", ");
+  const enRetard = prets.filter((p) => p.statut === "en_retard");
+  const bientot = prets.filter((p) => p.statut === "en_cours" && p.jours_restants <= 1);
+  const alertes = [];
+  if (enRetard.length) {
+    alertes.push(`<div class="alerte retard"><span class="alerte-texte"><b>${pluriel(enRetard.length, "prêt")} en retard</b>
+      <span class="alerte-noms">${noms(enRetard)}</span></span>
+      <button type="button" class="ghost" data-aller="en_retard">Voir</button></div>`);
+  }
+  if (bientot.length) {
+    alertes.push(`<div class="alerte bientot"><span class="alerte-texte"><b>${pluriel(bientot.length, "prêt")} à rendre aujourd'hui ou demain</b>
+      <span class="alerte-noms">${noms(bientot)}</span></span>
+      <button type="button" class="ghost" data-aller="en_cours">Voir</button></div>`);
+  }
+  $("alertes").innerHTML = alertes.join("");
+  $("alertes").hidden = !alertes.length;
+}
+
+$("alertes").addEventListener("click", (e) => {
+  const bouton = e.target.closest("[data-aller]");
+  if (!bouton) return;
+  filtreAuteur = "*"; // ouvre le détail de tous les prêts, filtré sur le statut
+  document.querySelector(`#filtres-prets [data-filtre="${bouton.dataset.aller}"]`).click();
+  location.hash = "historique";
+});
+
+// ---------- Historique : cartes des prêts ----------
+
+function sousTitre(p) {
+  if (p.statut === "rembourse") return `Remboursé le ${dateCourte(p.rembourse_le)}`;
+  const j = p.jours_restants;
+  if (j < 0) return `En retard de ${pluriel(-j, "jour")}`;
+  if (j === 0) return "Échéance aujourd'hui";
+  return `Échéance dans ${pluriel(j, "jour")}`;
+}
+
+function cartePret(p, voitTout) {
+  const auteur = voitTout && p.auteur_nom ? `<div><dt>Par</dt><dd>${echapper(p.auteur_nom)}</dd></div>` : "";
+  return `
+    <article class="card loan ${p.statut === "en_retard" ? "is-late" : ""}">
+      <div class="loan-head">
+        <span class="avatar">${echapper(p.pseudo.charAt(0))}</span>
+        <div class="loan-who">
+          <strong>${echapper(p.pseudo)}</strong>
+          <span>${sousTitre(p)}${moi.role === "admin" && p.bp_id ? ' · <span class="source">Black-Pearl</span>' : ""}</span>
+        </div>
+        <span class="badge ${p.statut}">${STATUTS[p.statut]}</span>
+      </div>
+      <div class="loan-amount">
+        <span>À rembourser</span>
+        <b>${chiffre(p.deja_verse > 0 && p.statut !== "rembourse" ? p.reste : p.a_rembourser)} <small>${UNITE}${
+          p.deja_verse > 0 && p.statut !== "rembourse" ? ` restants sur ${chiffre(p.a_rembourser)}` : ""
+        }</small></b>
+        <p>${chiffre(p.capital)} prêtées + <em>${chiffre(p.interets)} d'intérêts à ${pourcent(p.taux_applique)}</em>${
+          p.taux_applique > p.taux ? ` <span class="retard">(${pourcent(p.taux)} + retard de ${pluriel(p.jours_retard, "jour")})</span>` : ""
+        }</p>
+      </div>
+      <dl class="infos">
+        <div><dt>Prêté le</dt><dd>${dateCourte(p.date_pret)}</dd></div>
+        <div><dt>Échéance</dt><dd>${dateCourte(p.date_rendu)}</dd></div>
+        <div><dt>Malus</dt><dd>${p.malus > 0 ? `+${pourcent(p.malus)}/jour<small>jusqu'à ${pourcent(p.plafond)}</small>` : "aucun"}</dd></div>
+        ${auteur}
+      </dl>
+      ${p.note ? `<p class="loan-note">${echapper(p.note)}</p>` : ""}
+      <div class="loan-actions">${actionsPret(p)}</div>
+    </article>`;
+}
+
+function actionsPret(p) {
+  // Prêt repris de Black-Pearl (vu par l'admin) : il se gère là-bas, la synchro remplacerait la modification.
+  if (moi.role === "admin" && p.bp_id) return '<p class="verrou">Se gère dans Black-Pearl (mis à jour automatiquement).</p>';
+  if (p.lecture_seule) return '<p class="verrou">Seul son auteur peut modifier ce prêt.</p>';
+  return `${
+    p.statut === "rembourse"
+      ? `<button type="button" class="ghost" data-action="rembourse" data-id="${p.id}">Annuler le remboursement</button>`
+      : `<button type="button" class="btn primary" data-action="rembourse" data-id="${p.id}">Marquer remboursé</button>`
+  }
+        <button type="button" class="ghost danger" data-action="supprimer" data-id="${p.id}">Supprimer</button>`;
+}
+
+// ---------- Résumé par banquier / prêteur ----------
+
+let filtreAuteur = null; // détail affiché : null = aucun, "*" = tous les prêts, sinon le nom du banquier / prêteur
+const nomAuteur = (p) => p.auteur_nom || "—";
+
+function resumer(liste) {
+  const r = { prets: 0, prete: 0, gains: 0, aVenir: 0, enCours: 0, enRetard: 0, rembourses: 0 };
+  for (const p of liste) {
+    r.prets += 1;
+    r.prete += p.capital;
+    if (p.statut === "rembourse") {
+      r.rembourses += 1;
+      r.gains += p.interets;
+    } else {
+      r.enCours += 1;
+      r.aVenir += p.interets;
+      if (p.statut === "en_retard") r.enRetard += 1;
+    }
+  }
+  return r;
+}
+
+function boutonVoir(cle, texte) {
+  const ouvert = filtreAuteur === cle;
+  return `<td class="voir-cellule"><button type="button" class="ghost voir ${ouvert ? "on" : ""}" data-auteur="${echapper(cle)}" aria-expanded="${ouvert}">${
+    ouvert ? "Masquer" : texte
+  }</button></td>`;
+}
+
+function celluleResume(nom, r) {
+  return `<td>${nom}</td>
+    <td>${r.prets}</td>
+    <td>${montant(r.prete)}</td>
+    <td><span class="gain">${montant(r.gains)}</span>${r.aVenir ? `<small>+ ${chiffre(r.aVenir)} à venir</small>` : ""}</td>
+    <td>${r.enCours}${r.enRetard ? `<small class="warn">dont ${r.enRetard} en retard</small>` : ""}</td>
+    <td>${r.rembourses}</td>`;
+}
+
+function afficherResume() {
+  const groupes = new Map();
+  for (const p of prets) {
+    if (!groupes.has(nomAuteur(p))) groupes.set(nomAuteur(p), []);
+    groupes.get(nomAuteur(p)).push(p);
+  }
+  const lignes = [...groupes.entries()]
+    .map(([nom, liste]) => [nom, resumer(liste)])
+    .sort((a, b) => b[1].prete - a[1].prete);
+  if (filtreAuteur && filtreAuteur !== "*" && !groupes.has(filtreAuteur)) filtreAuteur = null;
+
+  $("titre-resume").textContent = moi.role === "preteur" ? "Ton résumé" : "Résumé par banquier / prêteur";
+  $("resume-lignes").innerHTML = lignes.length
+    ? lignes.map(([nom, r]) =>
+        `<tr class="${nom === filtreAuteur ? "choisi" : ""}">${celluleResume(echapper(nom), r)}${boutonVoir(nom, "Voir tous ses prêts")}</tr>`
+      ).join("")
+    : '<tr><td colspan="7" class="small">Aucun prêt pour l\'instant.</td></tr>';
+  $("resume-total").innerHTML = lignes.length > 1
+    ? `<tr>${celluleResume("Total", resumer(prets))}${boutonVoir("*", "Voir tous les prêts")}</tr>`
+    : "";
+  $("tableau-resume").classList.toggle("une-ligne", lignes.length <= 1);
+
+  // Le détail n'apparaît qu'après « Voir tous ses prêts ».
+  $("detail-prets").hidden = !filtreAuteur;
+  $("titre-detail").textContent =
+    filtreAuteur === "*" ? "Tous les prêts"
+      : filtreAuteur === moi.identifiant ? "Tes prêts"
+      : `Prêts de ${filtreAuteur}`;
+}
+
+function choisirAuteur(cle) {
+  filtreAuteur = filtreAuteur === cle ? null : cle;
+  afficherPrets();
+  if (filtreAuteur) $("detail-prets").scrollIntoView({ behavior: "smooth", block: "start" });
+}
+
+$("tableau-resume").addEventListener("click", (e) => {
+  const bouton = e.target.closest("button.voir");
+  if (bouton) choisirAuteur(bouton.dataset.auteur);
+});
+$("fermer-detail").addEventListener("click", () => {
+  filtreAuteur = null;
+  afficherPrets();
+  $("tableau-resume").scrollIntoView({ behavior: "smooth", block: "center" });
+});
+
+function afficherPrets() {
+  afficherResume();
+  const recherche = $("recherche").value.trim().toLowerCase();
+  const visibles = prets.filter(
+    (p) => p.pseudo.toLowerCase().includes(recherche) && (!filtrePrets || p.statut === filtrePrets) &&
+      (!filtreAuteur || filtreAuteur === "*" || nomAuteur(p) === filtreAuteur)
+  );
+  $("compteur").textContent = prets.length;
+  // Les chiffres du haut sont ceux du compte connecté (ses propres prêts).
+  const miens = prets.filter((p) => p.auteur === moi.id);
+  $("kpi-nombre").textContent = miens.length;
+  $("kpi-prete").textContent = montant(miens.reduce((s, p) => s + p.capital, 0));
+  $("kpi-reste").textContent = montant(miens.filter((p) => p.statut !== "rembourse").reduce((s, p) => s + p.reste, 0));
+  $("kpi-retard").textContent = miens.filter((p) => p.statut === "en_retard").length;
+  afficherAlertes();
+
+  const voitTout = moi.role !== "preteur";
+  $("liste").innerHTML = visibles.map((p) => cartePret(p, voitTout)).join("");
+  $("vide-historique").hidden = visibles.length > 0;
+  $("vide-historique").innerHTML = prets.length
+    ? "Aucun prêt pour cette recherche."
+    : "Aucun prêt pour l'instant. Enregistre-en un depuis l'onglet <b>Menu</b>.";
+}
+
+$("liste").addEventListener("click", async (e) => {
+  const bouton = e.target.closest("button[data-action]");
+  if (!bouton) return;
+  const pret = prets.find((p) => p.id === bouton.dataset.id);
+  if (!pret) return;
+  try {
+    if (bouton.dataset.action === "rembourse") {
+      await api("POST", `/api/prets/${pret.id}/rembourse`, { rembourse: pret.statut !== "rembourse" });
+    } else {
+      if (!confirme(bouton, afficherPrets)) return;
+      await api("DELETE", `/api/prets/${pret.id}`);
+    }
+    afficherMessage($("message-historique"), "");
+    await chargerPrets();
+  } catch (err) {
+    afficherMessage($("message-historique"), err.message, "erreur");
+  }
+});
+
+$("recherche").addEventListener("input", afficherPrets);
+
+// Import d'un export JSON de Black-Pearl : les prêts sont rangés sous ce compte ;
+// réimporter un export plus récent met à jour ceux déjà importés (pas de doublon).
+// Le bouton n'existe que pour l'admin (créé au démarrage) : les autres ne connaissent pas Black-Pearl.
+function installerImport() {
+  $("zone-import").innerHTML =
+    `<button type="button" class="ghost" id="bouton-import" title="Fichier obtenu avec « Exporter JSON » dans l'Historique de Black-Pearl">Importer de Black-Pearl</button>
+     <input type="file" id="fichier-import" accept=".json,application/json" hidden>`;
+  $("bouton-import").addEventListener("click", () => $("fichier-import").click());
+  $("fichier-import").addEventListener("change", importerFichier);
+}
+
+async function importerFichier(e) {
+  const fichier = e.target.files[0];
+  e.target.value = ""; // pour pouvoir réimporter le même fichier
+  if (!fichier) return;
+  const message = $("message-historique");
+  let liste;
+  try {
+    liste = JSON.parse(await fichier.text());
+  } catch {
+    return afficherMessage(message, "Ce fichier n'est pas un JSON lisible. Utilise « Exporter JSON » dans Black-Pearl.", "erreur");
+  }
+  if (liste && !Array.isArray(liste) && Array.isArray(liste.prets)) liste = liste.prets;
+  afficherMessage(message, "Import en cours…");
+  try {
+    const r = await api("POST", "/api/import/black-pearl", { prets: liste });
+    afficherMessage(
+      message,
+      `Import de Black-Pearl : ${r.ajoutes} ajouté(s), ${r.mis_a_jour} mis à jour, ${r.inchanges} déjà à jour.`,
+      "ok"
+    );
+    await chargerPrets();
+  } catch (err) {
+    afficherMessage(message, err.message, "erreur");
+  }
+}
+brancherFiltres($("filtres-prets"), (f) => {
+  filtrePrets = f;
+  afficherPrets();
+});
+
+async function chargerPrets() {
+  prets = await api("GET", "/api/prets");
+  afficherPrets();
+}
+
+// ---------- Synchro automatique depuis Black-Pearl ----------
+
+function ilYa(iso) {
+  const minutes = Math.round((Date.now() - new Date(iso).getTime()) / 60000);
+  if (minutes < 1) return "à l'instant";
+  if (minutes < 60) return `il y a ${pluriel(minutes, "minute")}`;
+  return `à ${new Date(iso).toLocaleTimeString("fr-FR", { hour: "2-digit", minute: "2-digit" })}`;
+}
+
+function afficherSynchro(s) {
+  const bloc = $("synchro");
+  bloc.hidden = !s.active;
+  if (!s.active) return;
+  bloc.className = "synchro " + (s.ok === true ? "ok" : s.ok === false ? "ko" : "");
+  const minutes = Math.round(s.intervalle / 60);
+  const rythme = minutes <= 1 ? "chaque minute" : `toutes les ${minutes} minutes`;
+  let texte = `Synchro Black-Pearl (${rythme}, vers ${echapper(s.compte || "?")})`;
+  if (!s.derniere) texte += " : en attente du premier passage.";
+  else if (s.ok) texte += ` : à jour ${ilYa(s.derniere)}, ${pluriel(s.resultat.total, "prêt")} dans Black-Pearl.`;
+  else texte += ` : échec ${ilYa(s.derniere)}. ${echapper(s.message)}`;
+  $("synchro-texte").innerHTML = texte;
+  $("synchro-lancer").hidden = !s.peut_lancer;
+}
+
+async function chargerSynchro() {
+  afficherSynchro(await api("GET", "/api/synchro"));
+}
+
+$("synchro-lancer").addEventListener("click", async () => {
+  const bouton = $("synchro-lancer");
+  bouton.disabled = true;
+  try {
+    const s = await api("POST", "/api/synchro", {});
+    afficherSynchro(s);
+    if (s.ok && s.resultat) {
+      const r = s.resultat;
+      afficherMessage($("message-historique"),
+        `Synchro : ${r.ajoutes} ajouté(s), ${r.mis_a_jour} mis à jour, ${r.supprimes} retiré(s).`, "ok");
+    }
+    await chargerPrets();
+  } catch (err) {
+    afficherMessage($("message-historique"), err.message, "erreur");
+  } finally {
+    bouton.disabled = false;
+  }
+});
+
+// La synchro tourne sur le serveur : la page se met à jour toute seule chaque minute.
+setInterval(() => {
+  if (document.hidden || !moi) return;
+  chargerPrets().catch(() => {});
+  chargerSynchro().catch(() => {});
+}, 60000);
+
+// ---------- Admin : demandes et comptes ----------
+
+const optionsRole = (choisi) =>
+  ["preteur", "banquier"].map((r) => `<option value="${r}" ${r === choisi ? "selected" : ""}>${ROLES[r]}</option>`).join("");
+
+function carteDemande(c) {
+  return `
+    <article class="card loan attente">
+      <div class="loan-head">
+        <span class="avatar attente">${echapper(c.identifiant.charAt(0))}</span>
+        <div class="loan-who">
+          <strong>${echapper(c.identifiant)}</strong>
+          <span>Demande envoyée le ${dateCourte(c.cree_le)}</span>
+        </div>
+        <span class="badge attente">${ROLES[c.role]}</span>
+      </div>
+      ${c.message ? `<p class="loan-note">« ${echapper(c.message)} »</p>` : ""}
+      <div class="loan-actions">
+        <span class="input-wrap"><select data-id="${c.id}" aria-label="Rôle accordé">${optionsRole(c.role)}</select></span>
+        <button type="button" class="btn primary" data-action="accepter" data-id="${c.id}">Accepter</button>
+        <button type="button" class="ghost danger" data-action="refuser" data-id="${c.id}">Refuser</button>
+      </div>
+    </article>`;
+}
+
+function carteCompte(c) {
+  const gere = c.role !== "admin";
+  const connexion = c.derniere_connexion ? dateCourte(c.derniere_connexion) : "jamais";
+  const badge = c.actif
+    ? `<span class="badge role-${c.role}">${ROLES[c.role]}</span>`
+    : `<span class="badge desactive">Désactivé</span>`;
+  return `
+    <article class="card loan ${c.actif ? "" : "inactif"}">
+      <div class="loan-head">
+        <span class="avatar ${c.role}">${echapper(c.identifiant.charAt(0))}</span>
+        <div class="loan-who">
+          <strong>${echapper(c.identifiant)}</strong>
+          <span>${c.id === moi.id ? "C'est toi" : ROLES[c.role]}</span>
+        </div>
+        ${badge}
+      </div>
+      <dl class="infos">
+        <div><dt>Créé le</dt><dd>${dateCourte(c.cree_le)}</dd></div>
+        <div><dt>Dernière connexion</dt><dd>${connexion}</dd></div>
+      </dl>
+      ${
+        gere
+          ? `<div class="loan-actions">
+        <span class="input-wrap"><select data-action="role" data-id="${c.id}" aria-label="Rôle">${optionsRole(c.role)}</select></span>
+        <form class="ligne-saisie" data-id="${c.id}" hidden>
+          <span class="input-wrap"><input name="mot_de_passe" type="text" autocomplete="off" placeholder="Nouveau mot de passe (8 min.)"></span>
+          <button type="submit" class="btn primary">Valider</button>
+        </form>
+        <button type="button" class="ghost" data-action="mdp" data-id="${c.id}">Mot de passe</button>
+        <button type="button" class="ghost" data-action="actif" data-id="${c.id}">${c.actif ? "Désactiver" : "Réactiver"}</button>
+        <button type="button" class="ghost danger" data-action="supprimer" data-id="${c.id}">Supprimer</button>
+      </div>`
+          : ""
+      }
+    </article>`;
+}
+
+function afficherDemandes() {
+  const demandes = comptes.filter((c) => c.en_attente);
+  $("compteur-demandes").textContent = demandes.length;
+  $("compteur-demandes").hidden = !demandes.length;
+  $("kpi-demandes").textContent = demandes.length;
+  $("liste-demandes").innerHTML = demandes.map(carteDemande).join("");
+  $("vide-demandes").hidden = demandes.length > 0;
+}
+
+function afficherComptes() {
+  afficherDemandes();
+  const actifs = comptes.filter((c) => !c.en_attente);
+  $("kpi-banquiers").textContent = actifs.filter((c) => c.role === "banquier").length;
+  $("kpi-preteurs").textContent = actifs.filter((c) => c.role === "preteur").length;
+  $("kpi-desactives").textContent = actifs.filter((c) => !c.actif).length;
+
+  const recherche = $("recherche-compte").value.trim().toLowerCase();
+  const visibles = actifs.filter((c) => {
+    if (!c.identifiant.toLowerCase().includes(recherche)) return false;
+    if (filtreComptes === "desactive") return !c.actif;
+    return !filtreComptes || c.role === filtreComptes;
+  });
+  $("liste-comptes").innerHTML = visibles.map(carteCompte).join("");
+  $("vide-comptes").hidden = visibles.length > 0;
+}
+
+async function chargerComptes() {
+  comptes = await api("GET", "/api/comptes");
+  afficherComptes();
+}
+
+$("liste-demandes").addEventListener("click", async (e) => {
+  const bouton = e.target.closest("button[data-action]");
+  if (!bouton) return;
+  const c = comptes.find((x) => x.id === bouton.dataset.id);
+  if (!c) return;
+  try {
+    if (bouton.dataset.action === "accepter") {
+      const role = bouton.closest(".loan").querySelector("select").value;
+      await api("POST", `/api/comptes/${c.id}/accepter`, { role });
+      afficherMessage($("message-demandes"), `« ${c.identifiant} » accepté comme ${ROLES[role].toLowerCase()}. Il peut se connecter.`, "ok");
+    } else {
+      if (!confirme(bouton, afficherDemandes)) return;
+      await api("DELETE", `/api/comptes/${c.id}`);
+      afficherMessage($("message-demandes"), `Demande de « ${c.identifiant} » refusée.`, "ok");
+    }
+  } catch (err) {
+    afficherMessage($("message-demandes"), err.message, "erreur");
+  }
+  await chargerComptes();
+});
+
+async function modifierCompte(id, changement, texteOk) {
+  try {
+    await api("POST", `/api/comptes/${id}`, changement);
+    afficherMessage($("message-comptes"), texteOk, "ok");
+  } catch (err) {
+    afficherMessage($("message-comptes"), err.message, "erreur");
+  }
+  await chargerComptes();
+}
+
+$("form-compte").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const form = e.target;
+  try {
+    const c = await api("POST", "/api/comptes", Object.fromEntries(new FormData(form)));
+    afficherMessage($("message-compte"), `Compte ${ROLES[c.role].toLowerCase()} « ${c.identifiant} » créé.`, "ok");
+    form.reset();
+    await chargerComptes();
+  } catch (err) {
+    afficherMessage($("message-compte"), err.message, "erreur");
+  }
+});
+
+$("liste-comptes").addEventListener("click", async (e) => {
+  const bouton = e.target.closest("button[data-action]");
+  if (!bouton) return;
+  const c = comptes.find((x) => x.id === bouton.dataset.id);
+  if (!c) return;
+  if (bouton.dataset.action === "mdp") {
+    const form = bouton.closest(".loan").querySelector(".ligne-saisie");
+    form.hidden = !form.hidden;
+    if (!form.hidden) form.mot_de_passe.focus();
+  } else if (bouton.dataset.action === "actif") {
+    await modifierCompte(c.id, { actif: !c.actif }, `« ${c.identifiant} » ${c.actif ? "désactivé" : "réactivé"}.`);
+  } else if (bouton.dataset.action === "supprimer") {
+    if (!confirme(bouton, afficherComptes)) return;
+    try {
+      await api("DELETE", `/api/comptes/${c.id}`);
+      afficherMessage($("message-comptes"), `« ${c.identifiant} » supprimé. Ses prêts sont gardés.`, "ok");
+    } catch (err) {
+      afficherMessage($("message-comptes"), err.message, "erreur");
+    }
+    await chargerComptes();
+  }
+});
+
+$("liste-comptes").addEventListener("change", async (e) => {
+  const select = e.target.closest("select[data-action='role']");
+  if (!select) return;
+  const c = comptes.find((x) => x.id === select.dataset.id);
+  await modifierCompte(c.id, { role: select.value }, `« ${c.identifiant} » est maintenant ${ROLES[select.value].toLowerCase()}.`);
+});
+
+$("liste-comptes").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const form = e.target.closest(".ligne-saisie");
+  const c = comptes.find((x) => x.id === form.dataset.id);
+  await modifierCompte(c.id, { mot_de_passe: form.mot_de_passe.value }, `Nouveau mot de passe de « ${c.identifiant} » enregistré.`);
+});
+
+$("recherche-compte").addEventListener("input", afficherComptes);
+brancherFiltres($("filtres-comptes"), (f) => {
+  filtreComptes = f;
+  afficherComptes();
+});
+
+// ---------- Démarrage ----------
+
+async function demarrer() {
+  moi = await api("GET", "/api/moi");
+  $("qui").innerHTML = `<b>${echapper(moi.identifiant)}</b> <span class="badge role-${moi.role}">${ROLES[moi.role]}</span>`;
+  document.querySelector('.tabs [data-vue="admin"]').hidden = moi.role !== "admin";
+  if (moi.role === "admin") installerImport(); // Black-Pearl : l'admin seulement
+  montrerVue();
+  await chargerReglages();
+  await chargerPrets();
+  await chargerSynchro();
+  if (moi.role === "admin") await chargerComptes();
+  if (!moi.guide_fait) ouvrirGuide(true); // obligatoire tant qu'il n'a pas été suivi jusqu'au bout
+}
+
+// ---------- Guide de prise en main : visite guidée sur les vrais éléments ----------
+//
+// Chaque étape ouvre le bon onglet, fait défiler jusqu'à l'élément, l'entoure (le reste de la page
+// s'assombrit) et place une bulle d'explication à côté. Les étapes dépendent du rôle et de ce qui
+// existe (un prêt réel sert d'exemple s'il y en a un).
+
+let etapes = [];
+let guideObligatoire = false;
+let etape = 0;
+let vueAvantGuide = "menu";
+
+function etapesDuGuide() {
+  const admin = moi.role === "admin";
+  const preteur = moi.role === "preteur";
+  const aDesPrets = prets.length > 0;
+  const liste = [
+    { titre: "Bienvenue sur Le-Continental", vue: "menu",
+      texte: "Ce logiciel sert à <b>enregistrer les prêts de perles</b> que tu fais et à <b>suivre leur remboursement</b>. Suis la visite : elle te montre où tout se trouve (flèches du clavier pour avancer)." +
+        (guideObligatoire ? " <b>Pour ta première connexion, va jusqu'au bout</b> : ça prend une minute." : " Échap pour quitter.") },
+    { cible: '.tabs [data-vue="menu"]', vue: "menu", titre: "L'onglet Menu",
+      texte: "C'est ici que tu <b>enregistres un nouveau prêt</b>." },
+    { cible: "#formulaire .essentiel", vue: "menu", titre: "Le joueur et la somme",
+      texte: "Écris le <b>pseudo</b> du joueur et la <b>somme prêtée</b>, en perles. C'est tout ce qu'il faut : le reste est pré-rempli." },
+    { cible: "#conditions", vue: "menu", ouvrirConditions: true, titre: "Les conditions",
+      texte: "Le <b>taux d'intérêt</b>, le <b>malus par jour de retard</b> (100 % maximum) et la <b>date de rendu</b>. Adapte-les à chaque client : ils ne valent que pour ce prêt." },
+    { cible: ".result", vue: "menu", titre: "Ce qu'il faudra rembourser",
+      texte: "Le montant se calcule <b>pendant que tu tapes</b>, avec ce que coûterait un retard." },
+    { cible: '#formulaire button[type="submit"]', vue: "menu", titre: "Enregistrer",
+      texte: "Un clic, et le prêt part dans l'<b>Historique</b>." },
+    { cible: ".reglages", vue: "menu", titre: "Tes réglages",
+      texte: "Tes conditions habituelles : elles sont <b>pré-remplies à chaque nouveau prêt</b>. Le taux maximum en retard limite la hausse due au malus." },
+    { cible: '.tabs [data-vue="historique"]', vue: "historique", titre: "L'onglet Historique",
+      texte: "Le suivi " + (preteur ? "de tes prêts." : "de tous les prêts.") },
+    { cible: "#kpis-perso", vue: "historique", titre: "Tes chiffres",
+      texte: "<b>Tes propres prêts</b> : combien, le total prêté, ce qu'il reste à encaisser et les retards." },
+    { cible: ".resume-preteurs", vue: "historique", fermerDetail: true, titre: preteur ? "Ton résumé" : "Le résumé",
+      texte: preteur
+        ? "Tes prêts en un coup d'œil : nombre, <b>perles prêtées</b>, <b>gains</b> (intérêts des prêts remboursés) et état."
+        : "Pour <b>chaque banquier et prêteur</b> : nombre de prêts, perles prêtées, <b>gains</b> et état des prêts." },
+    ...(aDesPrets ? [
+      { cible: "#tableau-resume button.voir", vue: "historique", fermerDetail: true, titre: "Voir le détail",
+        texte: "<b>Voir tous ses prêts</b> affiche, en dessous, une carte pour chacun de ses prêts." },
+      { cible: "#liste .loan", vue: "historique", ouvrirDetail: true, titre: "Une carte par prêt",
+        texte: "Le statut (en cours, en retard, remboursé), ce qu'il reste à rendre et les conditions. Quand le client a rendu, clique sur <b>Marquer remboursé</b>. En retard, le malus s'ajoute chaque jour." +
+          (moi.role === "banquier" ? " Comme <b>banquier</b>, tu vois les prêts de tout le monde." : "") },
+    ] : [
+      { cible: ".resume-preteurs", vue: "historique", titre: "Tes prêts apparaîtront ici",
+        texte: "Dès ton premier prêt, il apparaît dans ce résumé. <b>Voir tous ses prêts</b> affiche alors une carte par prêt, où tu cliques sur <b>Marquer remboursé</b> quand le client a rendu." },
+    ]),
+  ];
+  if (admin) {
+    liste.push(
+      { cible: '.tabs [data-vue="admin"]', vue: "admin", titre: "L'onglet Admin",
+        texte: "Visible par toi seul : la gestion des comptes." },
+      { cible: document.querySelector("#liste-demandes .loan") ? "#liste-demandes" : "#vide-demandes", vue: "admin", titre: "Les demandes de compte",
+        texte: "Les nouvelles personnes <b>demandent un compte</b> depuis la page de connexion. Accepte-les ici en choisissant leur rôle : <b>prêteur</b> (voit ses prêts) ou <b>banquier</b> (voit tous les prêts)." },
+    );
+  }
+  liste.push(
+    { cible: ".topbar-droite", titre: "Ton compte",
+      texte: "<b>Guide</b> relance cette visite, <b>Mot de passe</b> change le tien, <b>Déconnexion</b> pour quitter." },
+    { vue: "menu", titre: "C'est parti !", texte: "Tu sais tout. <b>Bons prêts !</b>" },
+  );
+  return liste;
+}
+
+function elementVisible(el) {
+  if (!el) return false;
+  const r = el.getBoundingClientRect();
+  return r.width > 0 && r.height > 0;
+}
+
+// Place le cadre autour de l'élément et la bulle à côté (dessous, sinon dessus, sinon au centre).
+function placerGuide() {
+  if ($("guide").hidden) return;
+  const e = etapes[etape];
+  const cadre = $("guide-cadre");
+  const bulle = $("guide-bulle");
+  const el = e.cible ? document.querySelector(e.cible) : null;
+  const vw = window.innerWidth, vh = window.innerHeight, marge = 12, ecart = 14;
+  const hb = bulle.offsetHeight, lb = bulle.offsetWidth;
+  bulle.classList.remove("dessous", "dessus");
+
+  if (!elementVisible(el)) {
+    cadre.classList.add("centre");
+    Object.assign(cadre.style, { top: `${vh / 2}px`, left: `${vw / 2}px`, width: "0px", height: "0px" });
+    Object.assign(bulle.style, { top: `${Math.max(marge, (vh - hb) / 2)}px`, left: `${(vw - lb) / 2}px` });
+    return;
+  }
+  const r = el.getBoundingClientRect();
+  const pad = 6;
+  const haut = Math.max(4, r.top - pad), gauche = Math.max(4, r.left - pad);
+  const larg = Math.min(vw - 8, r.width + pad * 2), haute = Math.min(vh - 8, r.height + pad * 2);
+  cadre.classList.remove("centre");
+  Object.assign(cadre.style, { top: `${haut}px`, left: `${gauche}px`, width: `${larg}px`, height: `${haute}px` });
+
+  let top;
+  if (haut + haute + ecart + hb <= vh - marge) {
+    top = haut + haute + ecart;
+    bulle.classList.add("dessous");
+  } else if (haut - ecart - hb >= marge) {
+    top = haut - ecart - hb;
+    bulle.classList.add("dessus");
+  } else {
+    top = Math.max(marge, vh - hb - marge); // élément très grand : la bulle se pose en bas de l'écran
+  }
+  const centre = gauche + larg / 2;
+  const left = Math.min(Math.max(marge, centre - lb / 2), vw - lb - marge);
+  bulle.style.setProperty("--fleche", `${Math.min(Math.max(22, centre - left), lb - 22)}px`);
+  Object.assign(bulle.style, { top: `${top}px`, left: `${left}px` });
+}
+
+function montrerEtape() {
+  const e = etapes[etape];
+  if (e.vue && vueDemandee() !== e.vue) {
+    location.hash = e.vue;
+    montrerVue();
+  }
+  if (e.ouvrirConditions) $("conditions").open = true;
+  // Étapes du détail : le guide l'ouvre (première personne du résumé) ou le referme.
+  if (e.ouvrirDetail && !filtreAuteur) {
+    filtreAuteur = document.querySelector("#tableau-resume button.voir")?.dataset.auteur || "*";
+    afficherPrets();
+  }
+  if (e.fermerDetail && filtreAuteur) {
+    filtreAuteur = null;
+    afficherPrets();
+  }
+  $("guide-etape").textContent = `Guide · ${etape + 1} / ${etapes.length}`;
+  $("guide-titre").textContent = e.titre;
+  $("guide-texte").innerHTML = e.texte;
+  $("guide-points").innerHTML = etapes.map((_, i) => `<span class="${i === etape ? "on" : ""}"></span>`).join("");
+  $("guide-precedent").hidden = etape === 0;
+  $("guide-suivant").textContent = etape === etapes.length - 1 ? "Terminer" : "Suivant";
+
+  // Fait défiler jusqu'à l'élément (sans animation, pour que le cadre se place au bon endroit),
+  // puis le cadre et la bulle glissent jusqu'à lui.
+  const el = e.cible ? document.querySelector(e.cible) : null;
+  if (elementVisible(el)) {
+    const r = el.getBoundingClientRect();
+    const libre = window.innerHeight - $("guide-bulle").offsetHeight - 40;
+    if (r.top < 90 || r.bottom > libre) {
+      window.scrollBy({ top: r.top - Math.max(90, (libre - r.height) / 2), behavior: "instant" });
+    }
+  }
+  requestAnimationFrame(placerGuide);
+  $("guide-suivant").focus({ preventScroll: true });
+}
+
+function ouvrirGuide(obligatoire = false) {
+  guideObligatoire = obligatoire;
+  $("guide-fermer").hidden = obligatoire; // la première fois, pas de « Passer »
+  vueAvantGuide = vueDemandee();
+  $("form-mdp").hidden = true;
+  etapes = etapesDuGuide();
+  etape = 0;
+  $("guide").hidden = false;
+  document.body.style.overflow = "hidden"; // la page ne défile plus qu'à la demande du guide
+  montrerEtape();
+}
+
+function fermerGuide(termine = false) {
+  if (guideObligatoire && !termine) return; // la première visite se suit jusqu'au bout
+  $("guide").hidden = true;
+  document.body.style.overflow = "";
+  if (termine && !moi.guide_fait) {
+    moi.guide_fait = true;
+    api("POST", "/api/moi/guide", {}).catch(() => (moi.guide_fait = false));
+  }
+  guideObligatoire = false;
+  location.hash = etape === etapes.length - 1 ? "menu" : vueAvantGuide;
+  montrerVue();
+  window.scrollTo(0, 0);
+}
+
+function allerA(n) {
+  if (n < 0) return;
+  if (n >= etapes.length) return fermerGuide(true);
+  etape = n;
+  $("guide-bulle").classList.add("change");
+  setTimeout(() => {
+    montrerEtape();
+    $("guide-bulle").classList.remove("change");
+  }, 120);
+}
+
+$("bouton-guide").addEventListener("click", () => ouvrirGuide(false));
+$("guide-fermer").addEventListener("click", () => fermerGuide(false));
+$("guide-precedent").addEventListener("click", () => allerA(etape - 1));
+$("guide-suivant").addEventListener("click", () => allerA(etape + 1));
+window.addEventListener("resize", placerGuide);
+document.addEventListener("keydown", (e) => {
+  if ($("guide").hidden) return;
+  if (e.key === "Escape") fermerGuide(false);
+  else if (e.key === "ArrowRight") allerA(etape + 1);
+  else if (e.key === "ArrowLeft") allerA(etape - 1);
+});
+
+demarrer().catch((err) => afficherMessage($("message"), err.message, "erreur"));

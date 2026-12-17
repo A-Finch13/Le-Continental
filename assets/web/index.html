@@ -1,0 +1,349 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#040406">
+  <meta name="color-scheme" content="dark">
+  <meta name="format-detection" content="telephone=no">
+  <title>Le-Continental</title>
+  <link rel="stylesheet" href="/style.css">
+  <script src="/app.js" defer></script>
+</head>
+<body>
+  <div class="glow glow-a" aria-hidden="true"></div>
+  <div class="glow glow-b" aria-hidden="true"></div>
+
+  <header class="topbar">
+    <div class="logo">
+      <span class="jeton" aria-hidden="true"></span>
+      <strong>Le-Continental</strong>
+    </div>
+    <nav class="tabs" role="tablist" aria-label="Sections">
+      <button type="button" role="tab" data-vue="menu" aria-controls="vue-menu">Menu</button>
+      <button type="button" role="tab" data-vue="historique" aria-controls="vue-historique">Historique <span id="compteur" class="pill">0</span></button>
+      <button type="button" role="tab" data-vue="admin" aria-controls="vue-admin" hidden>Admin <span id="compteur-demandes" class="pill attente" hidden>0</span></button>
+    </nav>
+    <div class="topbar-droite">
+      <span id="qui" class="status"></span>
+      <button type="button" class="status" id="bouton-guide">Guide</button>
+      <button type="button" class="status" id="bouton-mdp">Mot de passe</button>
+      <button type="button" class="status" id="deconnexion">Déconnexion</button>
+    </div>
+  </header>
+
+  <main>
+    <!-- ================= MOT DE PASSE ================= -->
+    <form id="form-mdp" class="card" novalidate hidden>
+      <div class="card-head">
+        <h2>Changer mon mot de passe</h2>
+        <button type="button" class="ghost" id="fermer-mdp">Fermer</button>
+      </div>
+      <div class="fields">
+        <label class="field">
+          <span class="label">Mot de passe actuel</span>
+          <span class="input-wrap leger"><input name="actuel" type="password" autocomplete="current-password" required></span>
+        </label>
+        <label class="field">
+          <span class="label">Nouveau mot de passe <span class="small">(8 caractères minimum)</span></span>
+          <span class="input-wrap leger"><input name="nouveau" type="password" autocomplete="new-password" required></span>
+        </label>
+      </div>
+      <button type="submit" class="btn primary">Changer le mot de passe</button>
+      <p class="message" id="message-mdp" role="status"></p>
+    </form>
+
+    <!-- ================= MENU ================= -->
+    <section id="vue-menu" class="vue" role="tabpanel" hidden>
+      <div class="hero">
+        <p class="eyebrow">Nouveau prêt</p>
+        <h1>Enregistre un <span class="grad">prêt</span></h1>
+      </div>
+
+      <div id="alertes" class="alertes" hidden></div>
+
+      <div class="layout">
+        <form id="formulaire" class="card" novalidate>
+          <div class="card-head">
+            <h2>Le prêt</h2>
+            <button type="reset" class="ghost">Réinitialiser</button>
+          </div>
+
+          <div class="fields essentiel">
+            <label class="field">
+              <span class="label">Pseudo</span>
+              <span class="input-wrap"><input name="pseudo" maxlength="40" placeholder="Ex : Barbe-Noire" autocomplete="off" required></span>
+            </label>
+            <label class="field">
+              <span class="label">Somme prêtée</span>
+              <span class="input-wrap">
+                <input name="capital" inputmode="decimal" placeholder="1 000" autocomplete="off" required>
+                <span class="unit" data-unite></span>
+              </span>
+            </label>
+          </div>
+
+          <details id="conditions" class="conditions">
+            <summary>
+              <span class="cond-titre">Conditions</span>
+              <span class="cond-resume">
+                <span class="cond-chip"><span>Taux</span><b id="res-taux">—</b></span>
+                <span class="cond-chip"><span>Malus</span><b id="res-malus">—</b></span>
+                <span class="cond-chip"><span>Rendu</span><b id="res-rendu">—</b></span>
+              </span>
+              <span class="cond-action" aria-hidden="true"></span>
+            </summary>
+
+            <div class="cond-corps">
+              <div class="fields">
+                <label class="field">
+                  <span class="label">Taux d'intérêt</span>
+                  <span class="input-wrap">
+                    <input name="taux" inputmode="decimal" placeholder="10" autocomplete="off" required>
+                    <span class="unit">%</span>
+                  </span>
+                </label>
+                <label class="field">
+                  <span class="label">Malus de retard <span class="small">(par jour, 100 % max)</span></span>
+                  <span class="input-wrap">
+                    <input name="malus" inputmode="decimal" placeholder="0" autocomplete="off">
+                    <span class="unit">+ %/j</span>
+                  </span>
+                </label>
+              </div>
+              <input id="taux-curseur" class="range" type="range" min="0" max="50" step="0.5" value="0" aria-label="Régler le taux d'intérêt">
+              <div class="range-scale" aria-hidden="true"><span>0 %</span><span>25 %</span><span>50 %</span></div>
+
+              <div class="fields">
+                <label class="field">
+                  <span class="label">Date du prêt</span>
+                  <span class="input-wrap"><input name="date_pret" type="date" required></span>
+                </label>
+                <label class="field">
+                  <span class="label">Date de rendu</span>
+                  <span class="input-wrap"><input name="date_rendu" type="date" required></span>
+                </label>
+              </div>
+              <div class="presets" role="group" aria-label="Échéance rapide">
+                <span class="small">Échéance :</span>
+                <button type="button" class="chip" data-jours="1">1 jour</button>
+                <button type="button" class="chip" data-jours="3">3 jours</button>
+                <button type="button" class="chip" data-jours="7">1 semaine</button>
+                <button type="button" class="chip" data-jours="14">2 semaines</button>
+                <button type="button" class="chip" data-jours="30">1 mois</button>
+              </div>
+            </div>
+          </details>
+
+          <label class="field">
+            <span class="label">Note <span class="small">(facultatif)</span></span>
+            <span class="input-wrap leger"><input name="note" maxlength="200" placeholder="Ex : pour un navire" autocomplete="off"></span>
+          </label>
+
+          <button type="submit" class="btn primary">Enregistrer le prêt</button>
+          <p class="message" id="message" role="status"></p>
+        </form>
+
+        <section class="card result" aria-labelledby="titre-apercu">
+          <h2 id="titre-apercu">À rembourser</h2>
+          <p class="total" aria-live="polite"><span id="total">0</span> <small data-unite></small></p>
+          <div class="split" aria-hidden="true">
+            <span id="barre-capital" class="part-capital" style="width: 100%"></span>
+            <span id="barre-interets" class="part-interets" style="width: 0%"></span>
+          </div>
+          <dl class="details">
+            <div><dt><i class="dot dot-capital"></i>Somme prêtée</dt><dd id="apercu-capital">—</dd></div>
+            <div><dt><i class="dot dot-interets"></i>Intérêts</dt><dd id="apercu-interets" class="accent">—</dd></div>
+            <div><dt>Échéance</dt><dd id="apercu-echeance">—</dd></div>
+            <div><dt>En cas de retard</dt><dd id="apercu-malus" class="warn">—</dd></div>
+          </dl>
+        </section>
+      </div>
+
+      <section class="card reglages" aria-labelledby="titre-reglages">
+        <div class="card-head">
+          <div>
+            <h2 id="titre-reglages">Réglages</h2>
+            <p class="small">Tes valeurs pré-remplies à chaque nouveau prêt (propres à ton compte). Laisse un champ vide pour ne rien pré-remplir.</p>
+          </div>
+        </div>
+        <form id="form-reglages" class="reglages-row" novalidate>
+          <label class="field">
+            <span class="label">Taux de départ</span>
+            <span class="input-wrap">
+              <input name="taux" inputmode="decimal" placeholder="—" autocomplete="off">
+              <span class="unit">%</span>
+            </span>
+          </label>
+          <label class="field">
+            <span class="label">Malus par jour <span class="small">(100 % max)</span></span>
+            <span class="input-wrap">
+              <input name="malus" inputmode="decimal" placeholder="—" autocomplete="off">
+              <span class="unit">+ %/j</span>
+            </span>
+          </label>
+          <label class="field">
+            <span class="label">Délai de remboursement</span>
+            <span class="input-wrap">
+              <input name="delai" inputmode="numeric" placeholder="7" autocomplete="off">
+              <span class="unit">jours</span>
+            </span>
+          </label>
+          <label class="field">
+            <span class="label">Taux maximum en retard</span>
+            <span class="input-wrap">
+              <input name="plafond" inputmode="decimal" placeholder="15" autocomplete="off">
+              <span class="unit">%</span>
+            </span>
+          </label>
+          <button type="submit" class="btn primary">Enregistrer</button>
+        </form>
+        <p class="message" id="message-reglages" role="status"></p>
+      </section>
+    </section>
+
+    <!-- ================= HISTORIQUE ================= -->
+    <section id="vue-historique" class="vue" role="tabpanel" hidden>
+      <div class="hero">
+        <p class="eyebrow">Historique</p>
+        <h1>Tous les <span class="grad">prêts</span></h1>
+      </div>
+
+      <h2 class="titre-section premier" id="titre-chiffres">Tes chiffres</h2>
+      <div class="kpis" id="kpis-perso">
+        <div class="kpi"><span>Prêts</span><b id="kpi-nombre">0</b></div>
+        <div class="kpi"><span>Total prêté</span><b id="kpi-prete">0</b></div>
+        <div class="kpi"><span>Reste à encaisser</span><b id="kpi-reste">0</b></div>
+        <div class="kpi danger"><span>En retard</span><b id="kpi-retard">0</b></div>
+      </div>
+
+      <section class="card resume-preteurs" aria-labelledby="titre-resume">
+        <div class="card-head">
+          <h2 id="titre-resume">Résumé par banquier / prêteur</h2>
+        </div>
+        <div class="table-defile">
+          <table class="tableau" id="tableau-resume">
+            <thead>
+              <tr><th>Banquier / prêteur</th><th>Prêts</th><th>Perles prêtées</th><th>Gains</th><th>En cours</th><th>Remboursés</th><th><span class="sr">Détail</span></th></tr>
+            </thead>
+            <tbody id="resume-lignes"></tbody>
+            <tfoot id="resume-total"></tfoot>
+          </table>
+        </div>
+        <p class="small" id="resume-aide">Gains : intérêts des prêts remboursés (et, en petit, ceux encore à venir). « Voir tous ses prêts » affiche le détail de ses prêts en dessous.</p>
+      </section>
+
+      <div class="outils" id="outils-admin">
+        <div class="synchro" id="synchro" hidden>
+          <span class="synchro-point"></span>
+          <span id="synchro-texte"></span>
+          <button type="button" class="ghost" id="synchro-lancer" hidden>Synchroniser maintenant</button>
+        </div>
+        <div class="export" id="zone-import"></div>
+      </div>
+      <p class="message" id="message-historique" role="status"></p>
+
+      <div id="detail-prets" hidden>
+        <div class="titre-detail">
+          <h2 class="titre-section" id="titre-detail">Détail des prêts</h2>
+          <button type="button" class="ghost" id="fermer-detail">Masquer</button>
+        </div>
+        <div class="toolbar">
+          <span class="input-wrap search">
+            <input id="recherche" type="search" placeholder="Rechercher un pseudo…" autocomplete="off" aria-label="Rechercher un pseudo">
+          </span>
+          <div class="filters" id="filtres-prets" role="group" aria-label="Filtrer par statut">
+            <button type="button" class="chip on" data-filtre="">Tous</button>
+            <button type="button" class="chip" data-filtre="en_cours">En cours</button>
+            <button type="button" class="chip" data-filtre="en_retard">En retard</button>
+            <button type="button" class="chip" data-filtre="rembourse">Remboursés</button>
+          </div>
+        </div>
+        <div id="liste" class="cards"></div>
+        <p id="vide-historique" class="empty" hidden></p>
+      </div>
+    </section>
+
+    <!-- ================= ADMIN ================= -->
+    <section id="vue-admin" class="vue" role="tabpanel" hidden>
+      <div class="hero">
+        <p class="eyebrow">Admin</p>
+        <h1>Gérer les <span class="grad">comptes</span></h1>
+      </div>
+
+      <div class="kpis">
+        <div class="kpi warn"><span>Demandes en attente</span><b id="kpi-demandes">0</b></div>
+        <div class="kpi"><span>Banquiers</span><b id="kpi-banquiers">0</b></div>
+        <div class="kpi"><span>Prêteurs</span><b id="kpi-preteurs">0</b></div>
+        <div class="kpi"><span>Désactivés</span><b id="kpi-desactives">0</b></div>
+      </div>
+
+      <h2 class="titre-section">Demandes de compte</h2>
+      <p class="message" id="message-demandes" role="status"></p>
+      <div id="liste-demandes" class="cards"></div>
+      <p id="vide-demandes" class="empty" hidden>Aucune demande en attente.</p>
+
+      <h2 class="titre-section">Créer un compte</h2>
+      <form id="form-compte" class="card" novalidate>
+        <div class="fields trois">
+          <label class="field">
+            <span class="label">Identifiant</span>
+            <span class="input-wrap leger"><input name="identifiant" maxlength="32" autocomplete="off" autocapitalize="none" required></span>
+          </label>
+          <label class="field">
+            <span class="label">Rôle</span>
+            <span class="input-wrap">
+              <select name="role">
+                <option value="preteur">Prêteur</option>
+                <option value="banquier">Banquier</option>
+              </select>
+            </span>
+          </label>
+          <label class="field">
+            <span class="label">Mot de passe de départ</span>
+            <span class="input-wrap leger"><input name="mot_de_passe" type="text" autocomplete="off" required></span>
+          </label>
+        </div>
+        <p class="small">Prêteur : voit seulement ses propres prêts. Banquier : voit et gère tous les prêts.</p>
+        <button type="submit" class="btn primary">Créer le compte</button>
+        <p class="message" id="message-compte" role="status"></p>
+      </form>
+
+      <h2 class="titre-section">Comptes</h2>
+      <div class="toolbar">
+        <span class="input-wrap search">
+          <input id="recherche-compte" type="search" placeholder="Rechercher un identifiant…" autocomplete="off" aria-label="Rechercher un identifiant">
+        </span>
+        <div class="filters" id="filtres-comptes" role="group" aria-label="Filtrer par rôle">
+          <button type="button" class="chip on" data-filtre="">Tous</button>
+          <button type="button" class="chip" data-filtre="banquier">Banquiers</button>
+          <button type="button" class="chip" data-filtre="preteur">Prêteurs</button>
+          <button type="button" class="chip" data-filtre="desactive">Désactivés</button>
+        </div>
+      </div>
+      <p class="message" id="message-comptes" role="status"></p>
+      <div id="liste-comptes" class="cards"></div>
+      <p id="vide-comptes" class="empty" hidden>Aucun compte pour cette recherche.</p>
+    </section>
+  </main>
+
+  <!-- ================= GUIDE (visite guidée sur les vrais éléments de la page) ================= -->
+  <div class="guide" id="guide" hidden>
+    <div class="guide-voile" id="guide-voile"></div>
+    <div class="guide-cadre" id="guide-cadre"></div>
+    <section class="card guide-bulle" id="guide-bulle" role="dialog" aria-modal="true" aria-labelledby="guide-titre" aria-describedby="guide-texte">
+      <div class="guide-tete">
+        <span class="eyebrow" id="guide-etape">Guide</span>
+        <button type="button" class="ghost" id="guide-fermer">Passer</button>
+      </div>
+      <h3 id="guide-titre"></h3>
+      <p id="guide-texte"></p>
+      <div class="guide-pied">
+        <div class="guide-points" id="guide-points" aria-hidden="true"></div>
+        <button type="button" class="ghost" id="guide-precedent">Précédent</button>
+        <button type="button" class="btn primary" id="guide-suivant">Suivant</button>
+      </div>
+    </section>
+  </div>
+</body>
+</html>

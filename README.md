@@ -1,0 +1,139 @@
+# Le-Continental
+
+Enregistrement de prêts : on saisit un prêt, on voit ce qu'il faut rembourser, et on suit les prêts en cours, en retard ou remboursés.
+
+Repris de la base de [Black-Pearl](https://github.com/A-Finch13/Black-Pearl), sans la trésorerie, les notifications ni les graphiques. Écrit en **Rust** : un seul programme d'environ 1 Mo, sans dépendance, la page web incluse dedans. Il occupe environ **1,6 Mo de RAM** sur le serveur (la première version, en Python, en prenait 25).
+
+## Comptes
+
+| Rôle | Ce qu'il peut faire |
+|---|---|
+| **Admin** | créer, modifier, désactiver et supprimer les comptes des banquiers et des prêteurs ; voit tous les prêts |
+| **Banquier** | voit et gère tous les prêts |
+| **Prêteur** | voit et gère seulement les prêts qu'il a enregistrés |
+
+Le compte admin se crée en ligne de commande (la même commande lui redonne un mot de passe s'il est oublié) :
+
+```bash
+le-continental admin <identifiant>
+```
+
+Pour avoir un compte, une personne le **demande depuis la page de connexion** (onglet « Demander un compte ») : elle choisit son identifiant, son mot de passe et le rôle voulu, et peut laisser un message. Elle ne peut pas se connecter tant que l'admin n'a pas accepté. Dans l'onglet **Admin**, la section « Demandes de compte » (avec un compteur sur l'onglet) permet d'accepter, avec le rôle demandé ou un autre, ou de refuser (la demande est supprimée). Une même adresse ne peut envoyer que 3 demandes par heure, et 50 demandes au plus peuvent attendre.
+
+L'admin peut aussi créer un compte directement, avec un mot de passe de départ. Chacun peut changer le sien avec le bouton **Mot de passe**. Désactiver un compte, changer son rôle ou son mot de passe le déconnecte aussitôt. Supprimer un compte garde ses prêts.
+
+Les mots de passe sont gardés hachés (PBKDF2). Après 5 essais de connexion ratés, l'adresse doit attendre 15 minutes.
+
+## Fonctionnalités
+
+La page a trois onglets :
+
+- **Menu** : saisie d'un prêt. Pseudo et somme suffisent : le bloc **Conditions** (taux, malus par jour de retard, dates, échéances rapides) est pré-rempli par les **Réglages** du compte (taux de départ, malus, délai de remboursement, taux maximum en retard). Aperçu en direct du montant à rembourser et de ce que coûtera un retard. Alertes des prêts en retard et à rendre bientôt.
+- **Historique** : en haut, **tes chiffres** (calculés sur tes propres prêts : nombre, total prêté, reste à encaisser, retards). Puis le **résumé par banquier / prêteur** : nombre de prêts, perles prêtées, gains (intérêts des prêts remboursés, et en petit ceux à venir), en cours (dont en retard) et remboursés ; admin et banquiers voient tout le monde, un prêteur sa propre ligne. Chaque ligne a un bouton **Voir tous ses prêts** (et la ligne Total **Voir tous les prêts**) : c'est lui qui affiche, en dessous, le **détail** (une carte par prêt, recherche par pseudo, filtres par statut, « Marquer remboursé » / « Supprimer »), que **Masquer** referme.
+- **Admin** (visible seulement par l'admin) : demandes de compte à accepter ou refuser, création directe de comptes, liste filtrable par rôle, changement de rôle, nouveau mot de passe, désactivation et suppression.
+
+L'onglet ouvert est gardé dans l'adresse (`#menu`, `#historique`, `#admin`).
+
+**Guide** : une visite guidée sur les vrais éléments de la page. À chaque étape, le guide ouvre le bon onglet, fait défiler jusqu'à l'élément expliqué, l'entoure (le reste s'assombrit) et affiche une bulle à côté ; les étapes s'adaptent au rôle (prêteur, banquier, admin) et à ce qui existe (un vrai prêt sert d'exemple). Elle est **obligatoire jusqu'au bout la première fois** pour chaque compte (enregistré sur le serveur, champ `guide_fait`) : pas de « Passer » ni d'Échap tant qu'elle n'a pas été terminée. Ensuite, le bouton **Guide**, en haut, la relance quand on veut (et là on peut la quitter).
+
+Limites de saisie : malus de retard **100 %/jour au maximum** (aussi appliqué au calcul des anciens prêts et de ceux de Black-Pearl), taux d'intérêt 1000 % au maximum.
+
+## Synchro avec Black-Pearl
+
+Tout ce qui concerne Black-Pearl n'est visible que par l'**admin** : les autres comptes ne voient ni la synchro, ni le bouton d'import, ni la mention « Black-Pearl » (pour eux, un prêt repris est un prêt de l'admin, qu'ils ne peuvent pas modifier ; le serveur ne leur envoie pas non plus l'identifiant Black-Pearl). Un prêt repris se modifie dans Black-Pearl : Le-Continental refuse de le changer, puisque la synchro remplacerait la modification.
+
+**Automatique (sur le serveur)** : toutes les 5 minutes, Le-Continental récupère les prêts de Black-Pearl et les range sous le compte admin. Ce qui est ajouté, versé, remboursé ou supprimé dans Black-Pearl apparaît dans Le-Continental au plus 5 minutes après (la page se rafraîchit seule chaque minute). Sens unique : rien ne remonte vers Black-Pearl. Dans l'**Historique**, une ligne montre l'état de la synchro (vert : à jour ; rouge : la raison de l'échec) et l'admin a un bouton **Synchroniser maintenant**. Les cartes reprises portent la mention « Black-Pearl ».
+
+Le déploiement règle tout : l'adresse et le mot de passe de Black-Pearl sont lus dans `/etc/black-pearl/black-pearl.env`, à chaque déploiement. Réglages possibles dans `/etc/le-continental/le-continental.env` (puis `sudo systemctl restart le-continental`) :
+
+| Variable | Rôle |
+|---|---|
+| `LC_BP_COMPTE` | identifiant du compte qui reçoit les prêts (défaut : le compte admin) |
+| `LC_BP_INTERVALLE` | secondes entre deux synchros (défaut 300) |
+| `LC_BP_SYNCHRO=0` | coupe la synchro |
+
+Si Black-Pearl refuse le mot de passe, la synchro se met en pause (pour ne pas faire bloquer l'adresse par Black-Pearl) jusqu'au prochain clic sur « Synchroniser maintenant ». Si Black-Pearl est arrêté, rien n'est effacé : la synchro reprend quand il revient.
+
+**À la main (admin)** : Black-Pearl › **Historique › Exporter JSON**, puis Le-Continental › **Historique › Importer de Black-Pearl**. Les prêts sont rangés sous ton compte ; réimporter met à jour sans doublon et ne supprime rien.
+
+Un remboursement partiel apparaît en « déjà versé » avec le reste dû.
+
+## Règle de calcul
+
+- **À rembourser** = somme prêtée + taux % de la somme prêtée.
+- **Retard** : le malus s'ajoute au taux **chaque jour de retard** (jusqu'au remboursement), sans que le taux total dépasse le **taux maximum** (15 % par défaut, réglable ; gardé dans chaque prêt à sa création). Exemple : 10 % de base et + 2 %/jour donnent 12 % à J+1, 14 % à J+2, puis 15 % dès J+3.
+- Les montants sont **entiers** : un montant avec des décimales est arrondi à l'unité supérieure (312,5 donne 313).
+
+## Lancer
+
+Il faut [Rust](https://rustup.rs).
+
+```bash
+cargo run --release -- admin <identifiant>   # la première fois
+cargo run --release                          # s'ouvre sur http://127.0.0.1:8091
+cargo test                                   # tests des calculs et des mots de passe
+```
+
+La page web (`assets/web/`) est incluse dans le programme à la compilation : après l'avoir modifiée, relancer `cargo run`.
+
+Les données sont dans `data/` (dossier courant, ou `LC_DATA`), qui n'est jamais envoyé sur GitHub :
+
+| Fichier | Contenu |
+|---|---|
+| `prets.json` | les prêts |
+| `comptes.json` | les comptes (mots de passe hachés) |
+| `reglages.json` | les réglages de chaque compte (valeurs pré-remplies, taux maximum) |
+| `session.key` | clé qui signe les sessions (la supprimer déconnecte tout le monde) |
+| `sauvegardes/` | les 30 dernières versions de `prets.json`, copiées avant chaque modification |
+
+## Mettre en ligne (accès pour les autres)
+
+Le-Continental s'installe sur le serveur Linux comme service `le-continental` (le programme est compilé pour Linux par `deploy.ps1` avec `cargo zigbuild`, comme Orm-App : il faut la cible `x86_64-unknown-linux-musl`, `cargo-zigbuild` et le paquet Python `ziglang`), et s'ouvre à Internet en **HTTPS** avec **Tailscale Funnel**, par sa propre machine Tailscale nommée `le-continental`. L'adresse est donc `https://le-continental.<ton-tailnet>.ts.net/` : pas de nom de domaine à acheter, pas de port à ouvrir sur la box, certificat automatique, et rien d'autre du serveur (PROMETHEUS…) n'est exposé.
+
+```powershell
+.\deploy.ps1                 # vers finch@192.168.1.75
+.\deploy.ps1 -SansDonnees    # sans copier le data/ de ce PC
+```
+
+Au premier déploiement, dans le terminal :
+
+1. le mot de passe **sudo** ;
+2. l'identifiant et le mot de passe du **compte admin**, s'il n'existe pas encore ;
+3. un **lien Tailscale** à ouvrir pour ajouter la machine `le-continental` à ton compte ;
+4. la **confirmation** pour l'ouvrir à Internet (Funnel). Si Funnel n'est pas encore autorisé sur ton compte Tailscale, un lien s'affiche pour l'activer : relance ensuite `.\deploy.ps1`.
+
+Puis, une fois, dans la console Tailscale : **Machines › le-continental › Disable key expiry**, sinon la machine se déconnecte au bout de 180 jours.
+
+Les mises à jour se font avec la même commande : rien n'est redemandé, les données du serveur ne sont jamais écrasées, et si la nouvelle version ne répond pas, l'ancienne est remise. Une fois la nouvelle version vérifiée, l'ancienne et les envois sont supprimés du serveur (`-GarderAncienne` pour la garder). Pour repartir de zéro sur le serveur (comptes, prêts et réglages effacés, après avoir tapé `SUPPRIMER`) : `.\deploy.ps1 -Reinitialiser`.
+
+| Sur le serveur | |
+|---|---|
+| `/opt/le-continental` | le programme et les scripts d'installation |
+| `/var/lib/le-continental` | les données (comptes, prêts, réglages) |
+| `/etc/le-continental/le-continental.env` | réglages du service (écoute sur `127.0.0.1:8791` seulement) |
+| service `le-continental-tailscale` | le deuxième Tailscale (mode userspace : ne touche ni au réseau ni au DNS du serveur) |
+
+Fermer l'accès Internet : `sudo tailscale --socket=/run/le-continental-tailscale/tailscaled.sock funnel reset`.
+
+Les autres ouvrent l'adresse, cliquent sur « Demander un compte », et l'admin accepte leur demande dans l'onglet **Admin**. Derrière Funnel (`LC_PROXY=1`), l'adresse réelle du visiteur est lue dans `X-Forwarded-For` (pour la limite d'essais) et le cookie de session est marqué `Secure`.
+
+## Structure
+
+```
+src/
+  main.rs                   démarrage, commandes admin et a-un-admin
+  serveur.rs                serveur web (API, connexion, limite d'essais, fichiers de la page)
+  pret.rs                   règles de calcul (intérêts, malus de retard, arrondi)
+  prets.rs                  enregistrement des prêts, droits d'accès, import Black-Pearl
+  comptes.rs                comptes, mots de passe et sessions
+  reglages.rs               réglages de chaque compte
+  synchro.rs                synchro automatique depuis Black-Pearl
+  outils.rs                 fichiers JSON, dates, saisies
+assets/web/                 pages : index.html, login.html, style.css, app.js, login.js (incluses dans le programme)
+deploy.ps1                  déploiement sur le serveur (depuis Windows)
+deploy/                     installation côté serveur : install.sh, upgrade.sh, services systemd
+```
+
+## Licence
+
+MIT, voir [LICENSE](LICENSE).

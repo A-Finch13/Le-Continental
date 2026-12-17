@@ -1,0 +1,23 @@
+[Unit]
+Description=Tailscale de Le-Continental (machine « le-continental », ouverte à Internet par Funnel)
+After=network-online.target le-continental.service
+Wants=network-online.target
+
+[Service]
+# Deuxième tailscaled, à part de celui du serveur : son propre état, sa propre socket, et le mode
+# « userspace » (pas d'interface réseau, pas de pare-feu, pas de DNS système modifiés).
+# Il ne sert qu'à publier http://127.0.0.1:8791 sur https://le-continental.<tailnet>.ts.net/.
+ExecStart=@TAILSCALED@ --tun=userspace-networking --port=0 --statedir=/var/lib/le-continental-tailscale --socket=/run/le-continental-tailscale/tailscaled.sock
+StateDirectory=le-continental-tailscale
+StateDirectoryMode=0700
+RuntimeDirectory=le-continental-tailscale
+Restart=on-failure
+RestartSec=5
+
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+
+[Install]
+WantedBy=multi-user.target

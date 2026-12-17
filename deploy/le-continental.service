@@ -1,0 +1,24 @@
+[Unit]
+Description=Le-Continental (enregistrement de prêts)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=le-continental
+Group=le-continental
+WorkingDirectory=/opt/le-continental
+EnvironmentFile=/etc/le-continental/le-continental.env
+Environment=LC_NO_BROWSER=1
+ExecStart=/opt/le-continental/le-continental
+Restart=on-failure
+RestartSec=5
+
+# Protections : le service ne peut écrire que dans son dossier de données.
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+ReadWritePaths=/var/lib/le-continental
+
+[Install]
+WantedBy=multi-user.target
