@@ -384,6 +384,7 @@ h2 { margin: 0; font-size: 11px; font-weight: 700; letter-spacing: 0.2em; text-t
 /* Conditions remplies : en attente de la décision du groupe */
 .tag.tag-validation { color: #f7e7a1; background: rgba(212, 175, 55, 0.08); border: 1px dashed rgba(212, 175, 55, 0.7); }
 .aide-badges { margin: -6px 0 14px; }
+.ligne-discord { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin: 0 0 14px; }
 .compte-chip { display: inline-block; min-width: 18px; margin-left: 4px; padding: 0 5px; border-radius: 999px; background: rgba(255, 255, 255, 0.12); font-size: 11px; text-align: center; }
 .tag.tag-nouveau { color: var(--accent-soft); background: rgba(59, 130, 246, 0.14); }
 

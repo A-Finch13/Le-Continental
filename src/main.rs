@@ -5,7 +5,7 @@
 //! Créer le compte admin, ou lui redonner un mot de passe :
 //!     le-continental admin <identifiant>
 //!
-//! Données dans LC_DATA (défaut : ./data) : prets.json, comptes.json, reglages.json, badges.json, session.key.
+//! Données dans LC_DATA (défaut : ./data) : prets.json, comptes.json, reglages.json, badges.json, annonces.json, session.key.
 //!
 //! Variables d'environnement facultatives :
 //!     LC_BIND        adresse:port d'écoute (défaut 127.0.0.1:8091)
@@ -17,6 +17,7 @@
 
 mod clients;
 mod comptes;
+mod discord;
 mod outils;
 mod pret;
 mod prets;
@@ -120,6 +121,19 @@ fn main() {
         }
     }
 
+    let mut discord = None;
+    if !var("LC_DISCORD_WEBHOOK").is_empty() {
+        match discord::Discord::nouveau(&var("LC_DISCORD_WEBHOOK"), var("LC_DISCORD_VOTANTS").parse().unwrap_or(4), fichiers.0.clone(), dossier.join("badges.json"), dossier.join("annonces.json")) {
+            Ok(d) => {
+                let d: &'static discord::Discord = Box::leak(Box::new(d));
+                d.demarrer();
+                println!("Discord : sondage pour chaque client qui passe en validation.");
+                discord = Some(d);
+            }
+            Err(e) => println!("Discord désactivé : {e}"),
+        }
+    }
+
     let config = Arc::new(serveur::Config {
         prets: fichiers.0,
         comptes: fichiers.1,
@@ -128,6 +142,7 @@ fn main() {
         cle_session,
         derriere_proxy: var("LC_PROXY") == "1",
         synchro,
+        discord,
     });
 
     let bind = { let b = var("LC_BIND"); if b.is_empty() { "127.0.0.1:8091".to_string() } else { b } };

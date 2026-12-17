@@ -333,6 +333,7 @@ $("alertes").addEventListener("click", (e) => {
 // Signalé sont automatiques. Admin et banquiers voient en plus la progression. Tout est calculé par le serveur ; les seuils sont dans src/clients.rs.
 
 let voitEligibilite = false;
+let etatDiscord = null; // admin : sondages Discord actifs, et la dernière erreur
 const clientDe = (pseudo) => clients[pseudo.trim().toLowerCase()];
 // 45 000 -> « 45k » (arrondi vers le bas : on n'annonce pas un seuil pas encore atteint).
 const enK = (v) => `${String(Math.floor(v / 100) / 10).replace(".", ",")}k`;
@@ -630,7 +631,7 @@ brancherFiltres($("filtres-prets"), (f) => {
 async function chargerPrets() {
   const [liste, badges] = await Promise.all([api("GET", "/api/prets"), api("GET", "/api/clients")]);
   prets = liste;
-  ({ clients, conditions, voit_progression: voitEligibilite } = badges);
+  ({ clients, conditions, voit_progression: voitEligibilite, discord: etatDiscord = null } = badges);
   afficherPrets();
   majFicheClient();
   if (moi.role === "admin") afficherClientsAdmin();
@@ -904,6 +905,8 @@ function carteClient(c, i) {
       </dl>
       <div class="loan-actions">
         <span class="input-wrap"><select data-i="${i}" aria-label="Badge de ${echapper(c.pseudo)}">${options}</select></span>
+        ${c.en_validation && etatDiscord?.actif
+          ? `<button type="button" class="ghost" data-sondage="${i}" title="Poster le sondage OUI / NON de 24 h dans le salon Discord">Envoyer le sondage Discord</button>` : ""}
       </div>
     </article>`;
 }
@@ -920,6 +923,12 @@ function afficherClientsAdmin() {
     .sort((a, b) => (b.detail?.emprunte ?? 0) - (a.detail?.emprunte ?? 0));
   $("liste-clients").innerHTML = clientsAffiches.map(carteClient).join("");
   $("vide-clients").hidden = clientsAffiches.length > 0;
+  $("etat-discord").textContent = etatDiscord?.actif
+    ? `Sondages actifs : décision à ${etatDiscord.votants} votes ou au bout de 24 h.`
+    : "Discord n'est pas réglé sur le serveur : pas de sondage.";
+  const erreurDiscord = $("erreur-discord");
+  erreurDiscord.hidden = !etatDiscord?.erreur;
+  erreurDiscord.textContent = etatDiscord?.erreur ? `Discord : ${etatDiscord.erreur}` : "";
   $("vide-clients").textContent = filtreClients === "a-decider" && !recherche
     ? "Aucun client en validation : personne de nouveau ne remplit les conditions."
     : "Aucun client pour cette recherche.";
@@ -944,6 +953,31 @@ $("liste-clients").addEventListener("change", async (e) => {
     afficherMessage($("message-clients"), err.message, "erreur");
     afficherClientsAdmin();
   }
+});
+$("liste-clients").addEventListener("click", async (e) => {
+  const bouton = e.target.closest("button[data-sondage]");
+  if (!bouton) return;
+  const c = clientsAffiches[Number(bouton.dataset.sondage)];
+  bouton.disabled = true;
+  try {
+    await api("POST", "/api/clients/sondage", { pseudo: c.pseudo });
+    afficherMessage($("message-clients"), `Sondage pour ${c.pseudo} envoyé dans Discord.`, "ok");
+  } catch (err) {
+    afficherMessage($("message-clients"), err.message, "erreur");
+  }
+  bouton.disabled = false;
+});
+$("tester-discord").addEventListener("click", async () => {
+  const bouton = $("tester-discord");
+  bouton.disabled = true;
+  afficherMessage($("message-clients"), "Envoi du sondage d'essai…");
+  try {
+    await api("POST", "/api/discord/test", {});
+    afficherMessage($("message-clients"), "Ça marche : un sondage d'essai est arrivé dans le salon Discord, et le serveur arrive à le relire.", "ok");
+  } catch (err) {
+    afficherMessage($("message-clients"), err.message, "erreur");
+  }
+  bouton.disabled = false;
 });
 $("recherche-client").addEventListener("input", afficherClientsAdmin);
 brancherFiltres($("filtres-clients"), (f) => {

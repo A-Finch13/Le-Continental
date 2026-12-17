@@ -11,6 +11,7 @@ use tiny_http::{Header, Method, Request, Response};
 
 use crate::clients;
 use crate::comptes::{self, DemandeEnAttente};
+use crate::discord::Discord;
 use crate::outils::{chaine_de, texte, vrai, Erreur, Objet};
 use crate::prets;
 use crate::reglages;
@@ -36,6 +37,7 @@ pub struct Config {
     pub cle_session: Vec<u8>,
     pub derriere_proxy: bool,
     pub synchro: Option<&'static Synchro>,
+    pub discord: Option<&'static Discord>,
 }
 
 // ---------- Anti-devinette ----------
@@ -246,7 +248,12 @@ fn get(ctx: &Contexte) -> Rep {
     match ctx.chemin.as_str() {
         "/api/moi" => json_rep(200, &comptes::public(&c), None),
         "/api/prets" => executer(200, prets::lister(&ctx.cfg.prets, &c)),
-        "/api/clients" => executer(200, clients::lister(&ctx.cfg.prets, &ctx.cfg.badges, &c)),
+        "/api/clients" => executer(200, clients::lister(&ctx.cfg.prets, &ctx.cfg.badges, &c).map(|mut v| {
+            if comptes::role(&c) == "admin" {
+                v["discord"] = ctx.cfg.discord.map_or(json!({"actif": false}), Discord::etat);
+            }
+            v
+        })),
         "/api/reglages" => json_rep(200, &Value::Object(reglages::charger(&ctx.cfg.reglages, chaine_de(&c, "id"))), None),
         "/api/synchro" => json_rep(200, &etat_synchro(ctx.cfg, &c), None),
         "/api/comptes" => {
@@ -345,6 +352,20 @@ fn post(ctx: &Contexte, corps: Option<Vec<u8>>) -> Rep {
             }
             let plafond = reglages::plafond(&cfg.reglages, &id_compte);
             return executer(200, prets::importer_black_pearl(&cfg.prets, donnees.get("prets"), &c, plafond, false));
+        }
+        "/api/discord/test" => {
+            if !admin {
+                return erreur(403, "Réservé à l'admin.");
+            }
+            let Some(d) = cfg.discord else { return erreur(400, "Discord n'est pas réglé sur le serveur (LC_DISCORD_WEBHOOK).") };
+            return executer(200, d.tester());
+        }
+        "/api/clients/sondage" => {
+            if !admin {
+                return erreur(403, "Réservé à l'admin.");
+            }
+            let Some(d) = cfg.discord else { return erreur(400, "Discord non configuré (LC_DISCORD_WEBHOOK).") };
+            return executer(200, d.sondage_manuel(&donnees));
         }
         "/api/clients/badge" => {
             if !admin {

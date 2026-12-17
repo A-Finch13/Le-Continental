@@ -51,6 +51,17 @@ L'onglet ouvert est gardé dans l'adresse (`#menu`, `#historique`, `#admin`).
 
 Tout est calculé sur **tous** les prêts du client, quel que soit le banquier ou le prêteur qui les a faits (pseudo sans tenir compte des majuscules). Les badges s'affichent sur les cartes de l'Historique et, dans le Menu, sur la fiche du client qui apparaît en tapant son pseudo. Un prêteur voit tous les badges, mais pas la progression, et les chiffres seulement des clients à qui il a prêté. Les décisions (badge donné ou passage refusé, par qui, quand) sont gardées dans `badges.json` ; les seuils sont dans `CONDITIONS` (`src/clients.rs`).
 
+**Sondages Discord** : quand un client passe en validation, un sondage de **24 h** (OUI / NON) part dans un salon Discord, en mentionnant les deux rôles des votants (`ROLES` dans `src/discord.rs`), avec au-dessus le nombre de prêts et la somme totale empruntée : « X respecte les conditions de passage en tant que client fidèle, validez-vous son passage en tant que client fidèle ? » (« client VIP » pour VIP). Le serveur relit le sondage chaque minute : dès que **4 personnes** ont voté, ou à la fin des 24 h, la décision est appliquée sur le site : plus de OUI que de NON, le badge est donné ; sinon (égalité comprise), le passage est refusé. La carte du client indique « vote Discord (3 OUI, 1 NON) ». Si l'admin décide à la main avant la fin du vote, sa décision est gardée. Un sondage terminé sans aucun vote ne décide rien. Au premier démarrage, les clients déjà en validation ne reçoivent pas de sondage automatique : le bouton **Envoyer le sondage Discord** (Admin › Badges des clients) le lance, et sert aussi à le relancer.
+
+Réglage, sur le serveur, dans `/etc/le-continental/le-continental.env` (gardé par les déploiements), puis `sudo systemctl restart le-continental` :
+
+| Variable | Rôle |
+|---|---|
+| `LC_DISCORD_WEBHOOK` | adresse du webhook du salon (Discord › paramètres du salon › Intégrations › Webhooks). Secrète : ne jamais la mettre dans le code ni sur GitHub |
+| `LC_DISCORD_VOTANTS` | nombre de votes qui suffit pour décider (défaut 4) |
+
+Le bouton **Tester Discord** (Admin › Badges des clients) poste un sondage d'essai d'une heure, marqué « ignorez », et vérifie que le serveur arrive à le relire : sans aucun effet sur le site. L'envoi passe par `curl` (Discord demande HTTPS). Suivi des sondages dans `annonces.json`.
+
 Limites de saisie : malus de retard **100 %/jour au maximum** (aussi appliqué au calcul des anciens prêts et de ceux de Black-Pearl), taux d'intérêt 1000 % au maximum.
 
 ## App web (installation sur le téléphone)
@@ -138,7 +149,7 @@ Les mises à jour se font avec la même commande : rien n'est redemandé, les do
 | Sur le serveur | |
 |---|---|
 | `/opt/le-continental` | le programme et les scripts d'installation |
-| `/var/lib/le-continental` | les données (comptes, prêts, réglages, badges des clients) |
+| `/var/lib/le-continental` | les données (comptes, prêts, réglages, badges des clients, sondages Discord) |
 | `/etc/le-continental/le-continental.env` | réglages du service (écoute sur `127.0.0.1:8791` seulement) |
 | service `le-continental-tailscale` | le deuxième Tailscale (mode userspace : ne touche ni au réseau ni au DNS du serveur) |
 
@@ -158,6 +169,7 @@ src/
   reglages.rs               réglages de chaque compte
   synchro.rs                synchro automatique depuis Black-Pearl
   clients.rs                badges des clients (en validation, Fidèle et VIP donnés par l'admin, Signalé)
+  discord.rs                sondages Discord du passage Fidèle / VIP et décision d'après les votes
   outils.rs                 fichiers JSON, dates, saisies
 assets/web/                 pages : index.html, login.html, style.css, app.js, login.js (incluses dans le programme)
 deploy.ps1                  déploiement sur le serveur (depuis Windows)

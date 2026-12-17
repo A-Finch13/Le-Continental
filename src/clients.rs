@@ -153,21 +153,26 @@ pub fn attribuer(chemin: &Path, d: &Objet, compte: &Objet) -> Result<Value, Erre
         }
     };
     let (badge, refuse) = (lire("badge")?, lire("refuse")?);
+    decider(chemin, &pseudo, badge.as_str(), refuse.as_str(), chaine_de(compte, "identifiant"))?;
+    Ok(json!({"pseudo": pseudo, "badge": badge, "refuse": refuse}))
+}
+
+/// Enregistre une décision (de l'admin, ou du vote Discord).
+pub fn decider(chemin: &Path, pseudo: &str, badge: Option<&str>, refuse: Option<&str>, par: &str) -> Result<(), Erreur> {
     let _verrou = VERROU.lock().unwrap();
     let mut badges = charger_badges(chemin)?;
-    if badge.is_null() && refuse.is_null() {
-        badges.remove(&cle(&pseudo));
+    if badge.is_none() && refuse.is_none() {
+        badges.remove(&cle(pseudo));
     } else {
-        badges.insert(cle(&pseudo), json!({
+        badges.insert(cle(pseudo), json!({
             "pseudo": pseudo,
             "badge": badge,
             "refuse": refuse,
-            "par": chaine_de(compte, "identifiant"),
+            "par": par,
             "le": outils::maintenant(),
         }));
     }
-    outils::ecrire_json(chemin, &Value::Object(badges), false)?;
-    Ok(json!({"pseudo": pseudo, "badge": badge, "refuse": refuse}))
+    outils::ecrire_json(chemin, &Value::Object(badges), false)
 }
 
 /// Badge « en validation » : le client remplit les conditions d'un niveau qu'il n'a pas encore,
@@ -187,19 +192,46 @@ pub fn en_validation(c: &Client, badge: Option<&str>, refuse: Option<&str>) -> O
 /// Tout le monde voit les badges (donnés, en validation, Nouveau client, Signalé). Admin et
 /// banquiers voient aussi la décision (qui, quand, refus), la progression et le détail de chaque client (nombre de prêts, total emprunté, avance
 /// moyenne) ; un prêteur, le détail seulement des clients à qui il a lui-même prêté.
-pub fn lister(chemin_prets: &Path, chemin_badges: &Path, compte: &Objet) -> Result<Value, Erreur> {
+/// Tous les clients (y compris ceux qui ont un badge mais plus aucun prêt) et les décisions.
+fn clients_et_decisions(chemin_prets: &Path, chemin_badges: &Path) -> Result<(BTreeMap<String, Client>, Objet), Erreur> {
     let tous = prets::tous(chemin_prets)?;
     let donnes = charger_badges(chemin_badges)?;
-    let voit_tout = VOIT_TOUT.contains(&comptes::role(compte));
-    let moi = chaine_de(compte, "id");
     let mut groupes = regrouper(&tous, outils::aujourdhui());
-    // Un client qui a un badge mais plus aucun prêt reste dans la liste.
     for (cle, b) in &donnes {
         groupes.entry(cle.clone()).or_insert_with(|| Client {
             pseudo: b.get("pseudo").and_then(Value::as_str).unwrap_or(cle).to_string(),
             ..Client::default()
         });
     }
+    Ok((groupes, donnes))
+}
+
+pub struct EnValidation {
+    pub cle: String,
+    pub pseudo: String,
+    pub niveau: &'static str,
+    pub badge: Option<String>,
+    pub prets: usize,
+    pub emprunte: i64,
+}
+
+/// Clients en validation, avec le niveau (« fidele » ou « vip ») et le badge qu'ils ont déjà.
+pub fn en_validation_tous(chemin_prets: &Path, chemin_badges: &Path) -> Result<Vec<EnValidation>, Erreur> {
+    let (groupes, donnes) = clients_et_decisions(chemin_prets, chemin_badges)?;
+    Ok(groupes
+        .into_iter()
+        .filter_map(|(cle, c)| {
+            let champ = |nom: &str| donnes.get(&cle).and_then(|b| b.get(nom)).and_then(Value::as_str);
+            let niveau = en_validation(&c, champ("badge"), champ("refuse"))?;
+            Some(EnValidation { badge: champ("badge").map(str::to_string), cle, prets: c.prets, emprunte: c.emprunte, pseudo: c.pseudo, niveau })
+        })
+        .collect())
+}
+
+pub fn lister(chemin_prets: &Path, chemin_badges: &Path, compte: &Objet) -> Result<Value, Erreur> {
+    let (groupes, donnes) = clients_et_decisions(chemin_prets, chemin_badges)?;
+    let voit_tout = VOIT_TOUT.contains(&comptes::role(compte));
+    let moi = chaine_de(compte, "id");
     let clients: serde_json::Map<String, Value> = groupes
         .into_iter()
         .map(|(cle, c)| {
