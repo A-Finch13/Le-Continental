@@ -5,7 +5,8 @@
 //! Créer le compte admin, ou lui redonner un mot de passe :
 //!     le-continental admin <identifiant>
 //!
-//! Données dans LC_DATA (défaut : ./data) : prets.json, comptes.json, reglages.json, badges.json, annonces.json, session.key.
+//! Données dans LC_DATA (défaut : ./data) : prets.json, comptes.json, reglages.json, badges.json, annonces.json,
+//! corbeille.json, journal.jsonl, session.key, et les copies de secours dans sauvegardes/.
 //!
 //! Variables d'environnement facultatives :
 //!     LC_BIND        adresse:port d'écoute (défaut 127.0.0.1:8091)
@@ -18,16 +19,19 @@
 mod clients;
 mod comptes;
 mod discord;
+mod journal;
 mod outils;
 mod pret;
 mod prets;
 mod reglages;
 mod serveur;
 mod synchro;
+mod totp;
 
 use std::env;
 use std::path::PathBuf;
 use std::process::exit;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::thread;
 
@@ -139,6 +143,7 @@ fn main() {
         comptes: fichiers.1,
         reglages: fichiers.2,
         badges: dossier.join("badges.json"),
+        journal: dossier.join("journal.jsonl"),
         cle_session,
         derriere_proxy: var("LC_PROXY") == "1",
         synchro,
@@ -155,9 +160,32 @@ fn main() {
         ouvrir_navigateur(&adresse);
     }
 
-    // Un fil léger par requête : la plupart durent quelques millisecondes.
+    // Un fil léger par requête : la plupart durent quelques millisecondes. Au-delà de
+    // REQUETES_MAX en même temps (connexions lentes en masse, par exemple), le serveur répond
+    // « occupé » au lieu d'ouvrir des fils sans fin.
+    static EN_COURS: AtomicUsize = AtomicUsize::new(0);
+    const REQUETES_MAX: usize = 64;
+    struct Fin;
+    impl Drop for Fin {
+        fn drop(&mut self) {
+            EN_COURS.fetch_sub(1, Ordering::SeqCst);
+        }
+    }
     for requete in http.incoming_requests() {
+        if EN_COURS.fetch_add(1, Ordering::SeqCst) >= REQUETES_MAX {
+            EN_COURS.fetch_sub(1, Ordering::SeqCst);
+            let _ = requete.respond(tiny_http::Response::from_string("Serveur occupé, réessaie dans un instant.")
+                .with_status_code(503)
+                .with_header(tiny_http::Header::from_bytes(&b"Retry-After"[..], &b"5"[..]).expect("en-tête")));
+            continue;
+        }
         let config = Arc::clone(&config);
-        let _ = thread::Builder::new().stack_size(256 * 1024).spawn(move || serveur::traiter(&config, requete));
+        let lance = thread::Builder::new().stack_size(256 * 1024).spawn(move || {
+            let _fin = Fin;
+            serveur::traiter(&config, requete)
+        });
+        if lance.is_err() {
+            EN_COURS.fetch_sub(1, Ordering::SeqCst);
+        }
     }
 }

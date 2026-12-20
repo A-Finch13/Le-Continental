@@ -170,6 +170,33 @@ pub fn ecrire_json(chemin: &Path, valeur: &Value, prive: bool) -> Result<(), Err
     Ok(())
 }
 
+/// Copie le fichier dans data/sauvegardes/ avant de le modifier (garde les `garder` dernières copies
+/// de ce fichier). Les copies d'un fichier privé (comptes) restent privées.
+pub fn copie_de_secours(chemin: &Path, garder: usize) -> Result<(), Erreur> {
+    if !chemin.exists() {
+        return Ok(());
+    }
+    let dossier = chemin.with_file_name("sauvegardes");
+    fs::create_dir_all(&dossier)?;
+    let nom = chemin.file_stem().and_then(|s| s.to_str()).unwrap_or("donnees");
+    let horodatage = Local::now().format("%Y-%m-%d_%H-%M-%S_%6f");
+    let copie = dossier.join(format!("{nom}_{horodatage}.json"));
+    fs::copy(chemin, &copie)?;
+    rendre_prive(&copie);
+    let prefixe = format!("{nom}_");
+    let mut copies: Vec<_> = fs::read_dir(&dossier)?
+        .filter_map(|e| e.ok().map(|e| e.path()))
+        .filter(|p| p.file_name().and_then(|n| n.to_str()).is_some_and(|n| n.starts_with(&prefixe) && n.ends_with(".json")))
+        .collect();
+    copies.sort();
+    if copies.len() > garder {
+        for ancienne in &copies[..copies.len() - garder] {
+            let _ = fs::remove_file(ancienne);
+        }
+    }
+    Ok(())
+}
+
 #[cfg(unix)]
 pub fn rendre_prive(chemin: &Path) {
     use std::os::unix::fs::PermissionsExt;

@@ -13,7 +13,8 @@
 //! plus de 7 jours après l'échéance ; un client signalé n'est plus éligible).
 //!
 //! Tout est calculé sur tous les prêts du client, quel que soit le banquier ou le prêteur qui les
-//! a faits. Un client est reconnu par son pseudo, sans tenir compte des majuscules ni des espaces.
+//! a faits. Un client est reconnu par son pseudo, sans tenir compte des majuscules, des espaces
+//! ni des émojis ou symboles ajoutés (« Linven 🪐 » et « linven » sont le même client).
 
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -81,8 +82,25 @@ impl Client {
     }
 }
 
+/// Clé d'un client : lettres, chiffres et « -_.' » du pseudo, en minuscules, espaces resserrés.
+/// Les émojis et autres symboles ne comptent pas (si le pseudo n'a que ça, il est gardé tel quel).
+/// Même règle dans assets/web/app.js (cleClient).
 pub fn cle(pseudo: &str) -> String {
-    pseudo.trim().to_lowercase()
+    let garde: String = pseudo
+        .chars()
+        .map(|c| if c.is_alphanumeric() || "-_.'".contains(c) { c } else { ' ' })
+        .collect();
+    let cle = garde.split_whitespace().collect::<Vec<_>>().join(" ").to_lowercase();
+    if cle.is_empty() { pseudo.trim().to_lowercase() } else { cle }
+}
+
+/// Remet les clés d'un fichier (badges, annonces) à la règle de `cle` (anciens pseudos avec émojis).
+pub fn recle(o: Objet) -> Objet {
+    let mut n = Objet::new();
+    for (k, v) in o {
+        n.entry(cle(&k)).or_insert(v);
+    }
+    n
 }
 
 /// Regroupe les prêts par client.
@@ -129,7 +147,7 @@ pub fn regrouper(prets: &[Objet], jour: NaiveDate) -> BTreeMap<String, Client> {
 
 fn charger_badges(chemin: &Path) -> Result<Objet, Erreur> {
     Ok(match outils::lire_json(chemin)? {
-        Some(Value::Object(o)) => o,
+        Some(Value::Object(o)) => recle(o),
         _ => Objet::new(),
     })
 }
@@ -172,6 +190,7 @@ pub fn decider(chemin: &Path, pseudo: &str, badge: Option<&str>, refuse: Option<
             "le": outils::maintenant(),
         }));
     }
+    outils::copie_de_secours(chemin, 30)?;
     outils::ecrire_json(chemin, &Value::Object(badges), false)
 }
 
@@ -279,6 +298,19 @@ pub fn lister(chemin_prets: &Path, chemin_badges: &Path, compte: &Objet) -> Resu
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn emojis_ignores_dans_le_pseudo() {
+        assert_eq!(cle("Linven 🪐"), "linven");
+        assert_eq!(cle("  LINVEN"), "linven");
+        assert_eq!(cle("🔥Barbe-Noire 🏴‍☠️"), "barbe-noire");
+        assert_eq!(cle("Jean  Élie ✨ 2"), "jean élie 2");
+        assert_eq!(cle("🪐"), "🪐");
+        let groupes = regrouper(&[pret("Linven 🪐", 1000, "2026-01-10", None), pret("Linven", 1000, "2026-01-10", None)],
+            NaiveDate::from_ymd_opt(2026, 1, 5).unwrap());
+        assert_eq!(groupes.len(), 1);
+        assert_eq!(groupes["linven"].prets, 2);
+    }
 
     fn pret(pseudo: &str, capital: i64, rendu: &str, rembourse_le: Option<&str>) -> Objet {
         let Value::Object(p) = json!({"pseudo": pseudo, "capital": capital, "taux": 10, "malus": 0,

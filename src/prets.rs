@@ -4,7 +4,6 @@
 //! note), le compte qui l'a enregistré et la date à laquelle il a été remboursé. Le taux appliqué
 //! (majoré par le malus en cas de retard), les montants et le statut sont recalculés à la lecture.
 
-use std::fs;
 use std::path::Path;
 use std::sync::Mutex;
 
@@ -31,32 +30,8 @@ fn charger(chemin: &Path) -> Result<Vec<Objet>, Erreur> {
     })
 }
 
-/// Copie le fichier dans data/sauvegardes/ avant de le modifier (garde les 30 dernières).
-fn copie_de_secours(chemin: &Path) -> Result<(), Erreur> {
-    if !chemin.exists() {
-        return Ok(());
-    }
-    let dossier = chemin.with_file_name("sauvegardes");
-    fs::create_dir_all(&dossier)?;
-    let nom = chemin.file_stem().and_then(|s| s.to_str()).unwrap_or("prets");
-    let horodatage = Local::now().format("%Y-%m-%d_%H-%M-%S_%6f");
-    fs::copy(chemin, dossier.join(format!("{nom}_{horodatage}.json")))?;
-    let prefixe = format!("{nom}_");
-    let mut copies: Vec<_> = fs::read_dir(&dossier)?
-        .filter_map(|e| e.ok().map(|e| e.path()))
-        .filter(|p| p.file_name().and_then(|n| n.to_str()).is_some_and(|n| n.starts_with(&prefixe) && n.ends_with(".json")))
-        .collect();
-    copies.sort();
-    if copies.len() > NB_SAUVEGARDES {
-        for ancienne in &copies[..copies.len() - NB_SAUVEGARDES] {
-            let _ = fs::remove_file(ancienne);
-        }
-    }
-    Ok(())
-}
-
 fn sauver(chemin: &Path, prets: &[Objet]) -> Result<(), Erreur> {
-    copie_de_secours(chemin)?;
+    outils::copie_de_secours(chemin, NB_SAUVEGARDES)?;
     outils::ecrire_json(chemin, &Value::Array(prets.iter().cloned().map(Value::Object).collect()), false)
 }
 
@@ -252,20 +227,114 @@ pub fn marquer_rembourse(chemin: &Path, id: &str, rembourse: bool, compte: &Obje
     Ok(Value::Object(e))
 }
 
-pub fn supprimer(chemin: &Path, id: &str, compte: &Objet) -> Result<(), Erreur> {
+/// Modifie les conditions d'un prêt (pseudo, somme, taux, malus, dates, note). Le plafond, l'auteur
+/// et le remboursement sont gardés. Renvoie le prêt et la liste des champs changés.
+pub fn modifier(chemin: &Path, id: &str, d: &Objet, compte: &Objet) -> Result<(Value, Vec<String>), Erreur> {
+    let nouveaux = saisie_pret(d, true)?;
     let _verrou = VERROU.lock().unwrap();
-    let prets = charger(chemin)?;
-    if let Some(p) = prets.iter().find(|p| chaine_de(p, "id") == id && peut_gerer(compte, p)) {
-        refuser_si_black_pearl(p, compte)?;
-    }
-    let restants: Vec<Objet> = prets.iter()
-        .filter(|p| !(chaine_de(p, "id") == id && peut_gerer(compte, p)))
-        .cloned()
+    let mut prets = charger(chemin)?;
+    let p = prets.iter_mut()
+        .find(|p| chaine_de(p, "id") == id && peut_gerer(compte, p))
+        .ok_or(Erreur::Introuvable)?;
+    refuser_si_black_pearl(p, compte)?;
+    let changes: Vec<String> = nouveaux.iter()
+        .filter(|(k, v)| !meme_valeur(p.get(k.as_str()), v))
+        .map(|(k, _)| k.clone())
         .collect();
-    if restants.len() == prets.len() {
-        return Err(Erreur::Introuvable);
+    if changes.is_empty() {
+        return Ok((Value::Object(etat(p, outils::aujourdhui())), changes));
     }
-    sauver(chemin, &restants)
+    p.extend(nouveaux);
+    p.insert("modifie_le".into(), json!(outils::maintenant()));
+    p.insert("modifie_par".into(), json!(chaine_de(compte, "identifiant")));
+    let e = etat(p, outils::aujourdhui());
+    sauver(chemin, &prets)?;
+    Ok((Value::Object(e), changes))
+}
+
+/// Deux valeurs égales (15 et 15.0 aussi : les anciens prêts gardent parfois des entiers).
+fn meme_valeur(a: Option<&Value>, b: &Value) -> bool {
+    match (a.and_then(Value::as_f64), b.as_f64()) {
+        (Some(x), Some(y)) => x == y,
+        _ => a == Some(b),
+    }
+}
+
+// ---------- Corbeille (data/corbeille.json) ----------
+//
+// Un prêt supprimé y reste 30 jours : son auteur, un banquier ou l'admin peut le restaurer.
+
+const CORBEILLE_JOURS: i64 = 30;
+
+fn chemin_corbeille(chemin: &Path) -> std::path::PathBuf {
+    chemin.with_file_name("corbeille.json")
+}
+
+/// Corbeille sans les prêts supprimés depuis plus de 30 jours.
+fn charger_corbeille(chemin: &Path) -> Result<Vec<Objet>, Erreur> {
+    let limite = (Local::now() - chrono::Duration::days(CORBEILLE_JOURS)).format("%Y-%m-%dT%H:%M:%S").to_string();
+    Ok(charger(&chemin_corbeille(chemin))?
+        .into_iter()
+        .filter(|p| chaine_de(p, "supprime_le") >= limite.as_str())
+        .collect())
+}
+
+fn sauver_corbeille(chemin: &Path, liste: &[Objet]) -> Result<(), Erreur> {
+    outils::ecrire_json(&chemin_corbeille(chemin), &Value::Array(liste.iter().cloned().map(Value::Object).collect()), false)
+}
+
+/// Met le prêt à la corbeille. Renvoie le prêt supprimé (pour le journal).
+pub fn supprimer(chemin: &Path, id: &str, compte: &Objet) -> Result<Objet, Erreur> {
+    let _verrou = VERROU.lock().unwrap();
+    let mut prets = charger(chemin)?;
+    let position = prets.iter()
+        .position(|p| chaine_de(p, "id") == id && peut_gerer(compte, p))
+        .ok_or(Erreur::Introuvable)?;
+    refuser_si_black_pearl(&prets[position], compte)?;
+    let mut retire = prets.remove(position);
+    let mut corbeille = charger_corbeille(chemin)?;
+    retire.insert("supprime_le".into(), json!(outils::maintenant()));
+    retire.insert("supprime_par".into(), json!(chaine_de(compte, "identifiant")));
+    corbeille.push(retire.clone());
+    sauver_corbeille(chemin, &corbeille)?; // d'abord la corbeille : en cas d'échec, rien n'est perdu
+    sauver(chemin, &prets)?;
+    Ok(retire)
+}
+
+/// Prêts de la corbeille que ce compte peut voir, le plus récent en premier.
+pub fn lister_corbeille(chemin: &Path, compte: &Objet) -> Result<Value, Erreur> {
+    let mut liste = {
+        let _verrou = VERROU.lock().unwrap();
+        charger_corbeille(chemin)?
+    };
+    liste.sort_by(|a, b| chaine_de(b, "supprime_le").cmp(chaine_de(a, "supprime_le")));
+    let jour = outils::aujourdhui();
+    Ok(Value::Array(liste.iter().filter(|p| peut_gerer(compte, p)).map(|p| {
+        let mut e = etat(p, jour);
+        for cle in ["supprime_le", "supprime_par"] {
+            e.insert(cle.into(), p.get(cle).cloned().unwrap_or(Value::Null));
+        }
+        Value::Object(e)
+    }).collect()))
+}
+
+/// Remet un prêt de la corbeille dans les prêts.
+pub fn restaurer(chemin: &Path, id: &str, compte: &Objet) -> Result<Objet, Erreur> {
+    let _verrou = VERROU.lock().unwrap();
+    let mut corbeille = charger_corbeille(chemin)?;
+    let position = corbeille.iter()
+        .position(|p| chaine_de(p, "id") == id && peut_gerer(compte, p))
+        .ok_or(Erreur::Introuvable)?;
+    let mut p = corbeille.remove(position);
+    p.remove("supprime_le");
+    p.remove("supprime_par");
+    let mut prets = charger(chemin)?;
+    if !prets.iter().any(|x| chaine_de(x, "id") == id) {
+        prets.push(p.clone());
+    }
+    sauver(chemin, &prets)?;
+    sauver_corbeille(chemin, &corbeille)?;
+    Ok(p)
 }
 
 // ---------- Import et synchro depuis Black-Pearl ----------
@@ -412,9 +481,57 @@ pub fn importer_black_pearl(chemin: &Path, liste: Option<&Value>, compte: &Objet
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::fs;
 
     fn jour(s: &str) -> NaiveDate {
         date_iso(s).unwrap()
+    }
+
+    fn compte(id: &str, role: &str) -> Objet {
+        let Value::Object(c) = json!({"id": id, "identifiant": id, "role": role}) else { panic!() };
+        c
+    }
+
+    fn saisie(pseudo: &str, capital: i64) -> Objet {
+        let Value::Object(d) = json!({"pseudo": pseudo, "capital": capital, "taux": "10", "malus": "0",
+            "date_pret": "2026-12-01", "date_rendu": "2026-12-10", "note": ""}) else { panic!() };
+        d
+    }
+
+    #[test]
+    fn modifier_corbeille_et_droits() {
+        let dossier = std::env::temp_dir().join(format!("lc-prets-{}", outils::nouvel_id()));
+        let chemin = dossier.join("prets.json");
+        let (alice, bob, banquier) = (compte("alice", "preteur"), compte("bob", "preteur"), compte("b", "banquier"));
+        let p = ajouter(&chemin, &saisie("Linven", 1000), &alice, 15.0).unwrap();
+        let id = p["id"].as_str().unwrap().to_string();
+
+        // Un autre prêteur ne voit pas le prêt : ni modification ni suppression.
+        assert!(matches!(modifier(&chemin, &id, &saisie("X", 5), &bob), Err(Erreur::Introuvable)));
+        assert!(matches!(supprimer(&chemin, &id, &bob), Err(Erreur::Introuvable)));
+
+        // L'auteur modifie : seuls les champs changés sont listés, le plafond est gardé.
+        let (p, changes) = modifier(&chemin, &id, &saisie("Linven", 2000), &alice).unwrap();
+        assert_eq!(changes, vec!["capital".to_string()]);
+        assert_eq!(p["capital"], 2000);
+        assert_eq!(p["plafond"], 15.0);
+        assert!(modifier(&chemin, &id, &saisie("Linven", 2000), &alice).unwrap().1.is_empty());
+
+        // Supprimé : il part dans la corbeille, visible par l'auteur et un banquier, pas par bob.
+        supprimer(&chemin, &id, &alice).unwrap();
+        assert_eq!(tous(&chemin).unwrap().len(), 0);
+        assert_eq!(lister_corbeille(&chemin, &banquier).unwrap().as_array().unwrap().len(), 1);
+        assert_eq!(lister_corbeille(&chemin, &bob).unwrap().as_array().unwrap().len(), 0);
+        assert!(matches!(restaurer(&chemin, &id, &bob), Err(Erreur::Introuvable)));
+
+        // Restauré tel quel.
+        restaurer(&chemin, &id, &banquier).unwrap();
+        let revenu = tous(&chemin).unwrap();
+        assert_eq!(revenu.len(), 1);
+        assert_eq!(chaine_de(&revenu[0], "auteur"), "alice");
+        assert!(revenu[0].get("supprime_le").is_none());
+        assert_eq!(lister_corbeille(&chemin, &banquier).unwrap().as_array().unwrap().len(), 0);
+        let _ = fs::remove_dir_all(dossier);
     }
 
     #[test]

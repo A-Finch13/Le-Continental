@@ -13,6 +13,10 @@
 //! « pbkdf2_sha256$itérations$sel$empreinte ». Cookie de session : « id.version.expiration.signature »
 //! (HMAC-SHA256 avec la clé de data/session.key). Changer le mot de passe, le rôle ou désactiver
 //! un compte augmente sa version : ses sessions ouvertes ne marchent plus.
+//!
+//! Double authentification facultative (voir totp.rs) : clé dans « totp », dernier code utilisé
+//! dans « totp_dernier ». Un nouveau mot de passe donné par l'admin (ou en ligne de commande)
+//! la retire : c'est la façon de récupérer un compte dont le téléphone est perdu.
 
 use std::fs;
 use std::path::Path;
@@ -24,6 +28,7 @@ use serde_json::{json, Value};
 use sha2::Sha256;
 
 use crate::outils::{self, chaine_de, saisie, texte, tronquer, vrai, Erreur, Objet};
+use crate::totp;
 
 pub const ROLES: [&str; 3] = ["admin", "banquier", "preteur"];
 pub const ROLES_GERES: [&str; 2] = ["banquier", "preteur"];
@@ -36,8 +41,15 @@ const DEMANDES_MAX: usize = 50; // demandes en attente au plus, contre le rempli
 
 static VERROU: Mutex<()> = Mutex::new(());
 
-/// Bon mot de passe, mais l'admin n'a pas encore accepté la demande de compte.
-pub struct DemandeEnAttente;
+/// Connexion refusée alors que le mot de passe est bon.
+pub enum Refus {
+    /// L'admin n'a pas encore accepté la demande de compte.
+    EnAttente,
+    /// Double authentification : le code à 6 chiffres est demandé.
+    CodeRequis,
+    /// Double authentification : code faux ou déjà utilisé.
+    CodeFaux,
+}
 
 // ---------- Mots de passe ----------
 
@@ -101,6 +113,7 @@ pub fn charger(chemin: &Path) -> Result<Vec<Objet>, Erreur> {
 
 fn sauver(chemin: &Path, comptes: &[Objet]) -> Result<(), Erreur> {
     let valeur = Value::Array(comptes.iter().cloned().map(Value::Object).collect());
+    outils::copie_de_secours(chemin, 30)?;
     outils::ecrire_json(chemin, &valeur, true)
 }
 
@@ -124,6 +137,7 @@ pub fn public(c: &Objet) -> Value {
     }
     // Le guide de prise en main est obligatoire tant qu'il n'a pas été suivi jusqu'au bout une fois.
     o.insert("guide_fait".into(), json!(vrai(c.get("guide_fait"))));
+    o.insert("totp".into(), json!(a_totp(c)));
     Value::Object(o)
 }
 
@@ -254,6 +268,7 @@ pub fn modifier_par_admin(chemin: &Path, id: &str, d: &Objet) -> Result<Value, E
         }
         if let Some(h) = nouveau_hache {
             c.insert("mot_de_passe".into(), json!(h));
+            retirer_totp(c); // compte récupéré par l'admin : la double authentification est à refaire
         }
         version_suivante(c); // déconnecte le compte modifié
         Ok(())
@@ -281,6 +296,7 @@ pub fn definir_mot_de_passe(chemin: &Path, id: &str, nouveau: &str) -> Result<()
     modifier(chemin, id, |c| {
         c.insert("mot_de_passe".into(), json!(hache));
         c.insert("actif".into(), json!(true));
+        retirer_totp(c);
         version_suivante(c);
         Ok(())
     })?;
@@ -308,10 +324,10 @@ pub fn supprimer_par_admin(chemin: &Path, id: &str) -> Result<(), Erreur> {
 
 // ---------- Connexion et sessions ----------
 
-/// Le compte si l'identifiant et le mot de passe sont bons et le compte actif ;
-/// Err(DemandeEnAttente) si le mot de passe est bon mais la demande pas encore acceptée.
-pub fn authentifier(chemin: &Path, identifiant: Option<&Value>, mot_de_passe: Option<&Value>)
-    -> Result<Option<Objet>, DemandeEnAttente> {
+/// Le compte si l'identifiant, le mot de passe (et le code de double authentification s'il en a
+/// une) sont bons et le compte actif ; Ok(None) si l'identifiant ou le mot de passe est faux.
+pub fn authentifier(chemin: &Path, identifiant: Option<&Value>, mot_de_passe: Option<&Value>, code: Option<&Value>)
+    -> Result<Option<Objet>, Refus> {
     let identifiant = texte(identifiant).trim().to_lowercase();
     let mot_de_passe = texte(mot_de_passe);
     let Ok(Some(c)) = trouver_par_identifiant(chemin, &identifiant) else {
@@ -322,17 +338,100 @@ pub fn authentifier(chemin: &Path, identifiant: Option<&Value>, mot_de_passe: Op
         return Ok(None);
     }
     if en_attente(&c) {
-        return Err(DemandeEnAttente); // dit seulement à qui a le bon mot de passe
+        return Err(Refus::EnAttente); // dit seulement à qui a le bon mot de passe
     }
     if !actif(&c) {
         return Ok(None);
     }
     let id = chaine_de(&c, "id").to_string();
+    let mut pas_utilise = None;
+    if a_totp(&c) {
+        let code = texte(code);
+        if code.trim().is_empty() {
+            return Err(Refus::CodeRequis);
+        }
+        let dernier = c.get("totp_dernier").and_then(Value::as_u64).unwrap_or(0);
+        match totp::verifier(chaine_de(&c, "totp"), &code, dernier) {
+            Some(pas) => pas_utilise = Some(pas),
+            None => return Err(Refus::CodeFaux),
+        }
+    }
     let _ = modifier(chemin, &id, |c| {
         c.insert("derniere_connexion".into(), json!(outils::maintenant()));
+        if let Some(pas) = pas_utilise {
+            c.insert("totp_dernier".into(), json!(pas));
+        }
         Ok(())
     });
     Ok(trouver(chemin, &id).ok().flatten())
+}
+
+// ---------- Double authentification et sessions ----------
+
+fn a_totp(c: &Objet) -> bool {
+    !chaine_de(c, "totp").is_empty()
+}
+
+fn retirer_totp(c: &mut Objet) {
+    for cle in ["totp", "totp_dernier", "totp_attente"] {
+        c.remove(cle);
+    }
+}
+
+/// Première étape : une clé est créée (pas encore active) ; le compte l'ajoute dans son appli.
+pub fn preparer_totp(chemin: &Path, id: &str) -> Result<Value, Erreur> {
+    let cle = totp::nouvelle_cle();
+    let mut identifiant = String::new();
+    modifier(chemin, id, |c| {
+        if a_totp(c) {
+            return saisie("La double authentification est déjà active.");
+        }
+        identifiant = chaine_de(c, "identifiant").to_string();
+        c.insert("totp_attente".into(), json!(cle));
+        Ok(())
+    })?;
+    Ok(json!({"cle": cle, "lien": totp::lien(&cle, &identifiant)}))
+}
+
+/// Deuxième étape : un premier code donné par l'appli prouve qu'elle est bien réglée.
+pub fn activer_totp(chemin: &Path, id: &str, code: Option<&Value>) -> Result<Value, Erreur> {
+    modifier(chemin, id, |c| {
+        let attente = chaine_de(c, "totp_attente").to_string();
+        if attente.is_empty() {
+            return saisie("Recommence : clique d'abord sur « Activer ».");
+        }
+        let Some(pas) = totp::verifier(&attente, &texte(code), 0) else {
+            return saisie("Code incorrect : vérifie que l'heure du téléphone est à jour.");
+        };
+        c.remove("totp_attente");
+        c.insert("totp".into(), json!(attente));
+        c.insert("totp_dernier".into(), json!(pas));
+        Ok(())
+    })
+}
+
+/// Retire la double authentification : il faut le mot de passe et un code.
+pub fn desactiver_totp(chemin: &Path, id: &str, mot_de_passe: Option<&Value>, code: Option<&Value>) -> Result<Value, Erreur> {
+    let stocke = trouver(chemin, id)?.ok_or(Erreur::Introuvable)?;
+    if !verifier(&texte(mot_de_passe), chaine_de(&stocke, "mot_de_passe")) {
+        return saisie("Mot de passe incorrect.");
+    }
+    modifier(chemin, id, |c| {
+        let dernier = c.get("totp_dernier").and_then(Value::as_u64).unwrap_or(0);
+        if totp::verifier(chaine_de(c, "totp"), &texte(code), dernier).is_none() {
+            return saisie("Code incorrect.");
+        }
+        retirer_totp(c);
+        Ok(())
+    })
+}
+
+/// Ferme toutes les sessions du compte (la version change) ; l'appelant redonne un jeton à la sienne.
+pub fn deconnecter_partout(chemin: &Path, id: &str) -> Result<Value, Erreur> {
+    modifier(chemin, id, |c| {
+        version_suivante(c);
+        Ok(())
+    })
 }
 
 pub fn cle_session(dossier: &Path) -> std::io::Result<Vec<u8>> {

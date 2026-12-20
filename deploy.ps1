@@ -21,6 +21,9 @@
      Si tout va bien, l'ancienne version et les envois sont supprimés du serveur (sauf -GarderAncienne).
   4. Lance la machine Tailscale « le-continental » (un deuxième tailscaled, à part de celui du serveur) et,
      après confirmation, l'ouvre à Internet avec Funnel : https://le-continental.<tailnet>.ts.net/
+  5. Rapatrie une copie des données du serveur (prises avant la mise à jour) dans sauvegardes-serveur\
+     sur ce PC (les 20 dernières sont gardées). Elle contient les comptes (mots de passe hachés,
+     clés de double authentification) : ce dossier ne doit jamais être partagé ni versionné.
   Le mot de passe sudo est demandé dans ce terminal. Au premier déploiement : identifiant et mot de passe
   de l'admin s'il n'existe pas, lien de connexion Tailscale à valider, puis confirmation pour Funnel.
   Utilise ssh.exe, scp.exe et tar.exe, fournis avec Windows 10/11.
@@ -96,10 +99,27 @@ try {
 
 # Installation (-t : un terminal pour taper le mot de passe sudo et, la première fois, celui de l'admin)
 Write-Host '-> Installation (mot de passe sudo demandé)' -ForegroundColor Cyan
-$remote = "mkdir -p /tmp/$name && tar -xzf /tmp/$name.tgz -C /tmp/$name && rm -f /tmp/$name.tgz && sh /tmp/$name/deploy/upgrade.sh"
+$sauvegardeServeur = "/tmp/lc-sauvegarde-$stamp.tgz"
+$remote = "mkdir -p /tmp/$name && tar -xzf /tmp/$name.tgz -C /tmp/$name && rm -f /tmp/$name.tgz && sh /tmp/$name/deploy/upgrade.sh --sauvegarde $sauvegardeServeur"
 if ($avecDonnees) { $remote += " --donnees /tmp/$name-data.tgz" }
 if ($GarderAncienne) { $remote += ' --garder' }
 if ($Reinitialiser) { $remote += ' --reinitialiser' }
 & ssh -t -p "$Port" $Target $remote
-if ($LASTEXITCODE -ne 0) { Write-Host 'Échec du déploiement (voir ci-dessus).' -ForegroundColor Red; exit $LASTEXITCODE }
+$codeInstallation = $LASTEXITCODE
+
+# Copie des données du serveur, même si l'installation a échoué.
+$dossierSauvegardes = Join-Path $PSScriptRoot 'sauvegardes-serveur'
+New-Item -ItemType Directory -Force $dossierSauvegardes | Out-Null
+$copieLocale = Join-Path $dossierSauvegardes ("le-continental-" + (Get-Date -Format 'yyyy-MM-dd_HH-mm-ss') + '.tgz')
+& scp -q -P "$Port" "${Target}:$sauvegardeServeur" $copieLocale 2>$null
+if ($LASTEXITCODE -ne 0) { & scp -O -q -P "$Port" "${Target}:$sauvegardeServeur" $copieLocale 2>$null }
+if (Test-Path $copieLocale) {
+  & ssh -p "$Port" $Target "rm -f $sauvegardeServeur"
+  Write-Host "-> Copie des données du serveur : $copieLocale" -ForegroundColor Cyan
+  Get-ChildItem $dossierSauvegardes -Filter 'le-continental-*.tgz' | Sort-Object Name -Descending | Select-Object -Skip 20 | Remove-Item -Force
+} else {
+  Write-Host '   Pas de copie des données (premier déploiement, ou serveur sans données).' -ForegroundColor Yellow
+}
+
+if ($codeInstallation -ne 0) { Write-Host 'Échec du déploiement (voir ci-dessus).' -ForegroundColor Red; exit $codeInstallation }
 Write-Host 'Déploiement terminé.' -ForegroundColor Green

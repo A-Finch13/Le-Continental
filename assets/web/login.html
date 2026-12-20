@@ -42,6 +42,10 @@
           <span class="label">Mot de passe</span>
           <span class="input-wrap leger"><input name="mot_de_passe" type="password" autocomplete="current-password" required></span>
         </label>
+        <label class="field" id="champ-code" hidden>
+          <span class="label">Code de ton appli d'authentification</span>
+          <span class="input-wrap leger"><input name="code" inputmode="numeric" pattern="[0-9 ]*" maxlength="7" autocomplete="one-time-code" placeholder="6 chiffres" disabled></span>
+        </label>
         <button type="submit" class="btn primary">Se connecter</button>
         <p class="message erreur" id="message" role="status"></p>
       </form>

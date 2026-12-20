@@ -10,9 +10,10 @@ use serde_json::{json, Value};
 use tiny_http::{Header, Method, Request, Response};
 
 use crate::clients;
-use crate::comptes::{self, DemandeEnAttente};
+use crate::comptes::{self, Refus};
 use crate::discord::Discord;
-use crate::outils::{chaine_de, texte, vrai, Erreur, Objet};
+use crate::journal;
+use crate::outils::{self, chaine_de, texte, vrai, Erreur, Objet};
 use crate::prets;
 use crate::reglages;
 use crate::synchro::Synchro;
@@ -34,6 +35,7 @@ pub struct Config {
     pub comptes: PathBuf,
     pub reglages: PathBuf,
     pub badges: PathBuf,
+    pub journal: PathBuf,
     pub cle_session: Vec<u8>,
     pub derriere_proxy: bool,
     pub synchro: Option<&'static Synchro>,
@@ -42,33 +44,55 @@ pub struct Config {
 
 // ---------- Anti-devinette ----------
 
-/// Après 5 échecs de connexion en 15 min, une adresse attend 15 min ; 3 demandes de compte par heure.
-struct Limites {
-    echecs: HashMap<String, Vec<Instant>>,
-    demandes: HashMap<String, Vec<Instant>>,
+/// Limites d'essais, par adresse et par compte :
+/// - connexion : après 5 échecs en 15 min, l'adresse attend 15 min ;
+/// - connexion : après 10 échecs en 15 min sur un même identifiant (depuis n'importe quelles
+///   adresses), cet identifiant attend 15 min ;
+/// - demandes de compte : 3 par heure et par adresse.
+#[derive(Clone, Copy)]
+enum Limite {
+    EchecAdresse,
+    EchecCompte,
+    Demande,
 }
 
-static LIMITES: Mutex<Option<Limites>> = Mutex::new(None);
+impl Limite {
+    fn regle(self) -> (&'static str, usize, u64) {
+        match self {
+            Limite::EchecAdresse => ("ip", 5, 15 * 60),
+            Limite::EchecCompte => ("compte", 10, 15 * 60),
+            Limite::Demande => ("demande", 3, 3600),
+        }
+    }
+}
 
-fn bloque(demandes: bool, ip: &str) -> bool {
-    let (maximum, fenetre) = if demandes { (3, 3600) } else { (5, 15 * 60) };
+static LIMITES: Mutex<Option<HashMap<String, Vec<Instant>>>> = Mutex::new(None);
+
+fn bloque(limite: Limite, valeur: &str) -> bool {
+    let (genre, maximum, fenetre) = limite.regle();
     let mut garde = LIMITES.lock().unwrap();
-    let l = garde.get_or_insert_with(|| Limites { echecs: HashMap::new(), demandes: HashMap::new() });
-    let journal = if demandes { &mut l.demandes } else { &mut l.echecs };
-    let recents = journal.entry(ip.to_string()).or_default();
+    let journal = garde.get_or_insert_with(HashMap::new);
+    let cle = format!("{genre}:{valeur}");
+    let Some(recents) = journal.get_mut(&cle) else { return false };
     recents.retain(|t| t.elapsed() < Duration::from_secs(fenetre));
     let n = recents.len();
     if n == 0 {
-        journal.remove(ip);
+        journal.remove(&cle);
     }
     n >= maximum
 }
 
-fn noter(demandes: bool, ip: &str) {
+fn noter(limite: Limite, valeur: &str) {
     let mut garde = LIMITES.lock().unwrap();
-    let l = garde.get_or_insert_with(|| Limites { echecs: HashMap::new(), demandes: HashMap::new() });
-    let journal = if demandes { &mut l.demandes } else { &mut l.echecs };
-    journal.entry(ip.to_string()).or_default().push(Instant::now());
+    let journal = garde.get_or_insert_with(HashMap::new);
+    // De temps en temps, on oublie les vieux essais de toutes les adresses (la table ne grossit pas).
+    if journal.len() > 1000 {
+        journal.retain(|_, v| {
+            v.retain(|t| t.elapsed() < Duration::from_secs(3600));
+            !v.is_empty()
+        });
+    }
+    journal.entry(format!("{}:{valeur}", limite.regle().0)).or_default().push(Instant::now());
 }
 
 // ---------- Réponses ----------
@@ -79,10 +103,19 @@ fn entete(nom: &str, valeur: &str) -> Header {
     Header::from_bytes(nom.as_bytes(), valeur.as_bytes()).expect("en-tête HTTP")
 }
 
+/// En-têtes de sécurité de toutes les réponses. HSTS : le navigateur ne passe plus jamais par HTTP
+/// (ignoré quand la page est servie en HTTP, par exemple en local).
 fn securiser(r: Rep) -> Rep {
     r.with_header(entete("X-Content-Type-Options", "nosniff"))
         .with_header(entete("X-Frame-Options", "DENY"))
-        .with_header(entete("Content-Security-Policy", "default-src 'self'; frame-ancestors 'none'"))
+        .with_header(entete(
+            "Content-Security-Policy",
+            "default-src 'self'; base-uri 'none'; form-action 'self'; object-src 'none'; frame-ancestors 'none'",
+        ))
+        .with_header(entete("Strict-Transport-Security", "max-age=31536000"))
+        .with_header(entete("Referrer-Policy", "no-referrer"))
+        .with_header(entete("Permissions-Policy", "camera=(), microphone=(), geolocation=(), payment=(), usb=()"))
+        .with_header(entete("Cross-Origin-Opener-Policy", "same-origin"))
 }
 
 fn json_rep(code: u16, valeur: &Value, cookie: Option<String>) -> Rep {
@@ -172,6 +205,11 @@ impl Contexte<'_> {
         format!("{}={valeur}; Path=/; Max-Age={duree}; HttpOnly; SameSite=Strict{securise}", comptes::NOM_COOKIE)
     }
 
+    /// Note une action dans le journal.
+    fn noter(&self, compte: Option<&Objet>, action: &str, details: Value) {
+        journal::noter(&self.cfg.journal, compte, &self.ip, action, details);
+    }
+
     fn compte(&self) -> Option<Objet> {
         let jeton = comptes::lire_cookie(&self.entete_cookie, comptes::NOM_COOKIE)?;
         comptes::compte_du_jeton(&self.cfg.comptes, &self.cfg.cle_session, jeton)
@@ -256,6 +294,13 @@ fn get(ctx: &Contexte) -> Rep {
         })),
         "/api/reglages" => json_rep(200, &Value::Object(reglages::charger(&ctx.cfg.reglages, chaine_de(&c, "id"))), None),
         "/api/synchro" => json_rep(200, &etat_synchro(ctx.cfg, &c), None),
+        "/api/corbeille" => executer(200, prets::lister_corbeille(&ctx.cfg.prets, &c)),
+        "/api/journal" => {
+            if comptes::role(&c) != "admin" {
+                return erreur(403, "Réservé à l'admin.");
+            }
+            json_rep(200, &journal::lire(&ctx.cfg.journal), None)
+        }
         "/api/comptes" => {
             if comptes::role(&c) != "admin" {
                 return erreur(403, "Réservé à l'admin.");
@@ -305,7 +350,12 @@ fn post(ctx: &Contexte, corps: Option<Vec<u8>>) -> Rep {
 
     match ctx.chemin.as_str() {
         "/api/connexion" => return connexion(ctx, &donnees),
-        "/api/deconnexion" => return json_rep(200, &json!({"ok": true}), Some(ctx.cookie("", 0))),
+        "/api/deconnexion" => {
+            if let Some(c) = ctx.compte() {
+                ctx.noter(Some(&c), "deconnexion", json!({}));
+            }
+            return json_rep(200, &json!({"ok": true}), Some(ctx.cookie("", 0)));
+        }
         "/api/demande" => return demande(ctx, &donnees),
         _ => {}
     }
@@ -323,19 +373,39 @@ fn post(ctx: &Contexte, corps: Option<Vec<u8>>) -> Rep {
                 Err(Erreur::Saisie(m)) => return erreur(400, &m),
                 Err(e) => return executer(200, Err(e)),
             }
-            // Les autres sessions sont fermées ; celle-ci reçoit un jeton neuf.
-            return match comptes::trouver(&cfg.comptes, &id_compte) {
-                Ok(Some(nouveau)) => {
-                    let jeton = comptes::creer_jeton(&cfg.cle_session, &nouveau);
-                    json_rep(200, &json!({"ok": true}), Some(ctx.cookie(&jeton, comptes::DUREE_S)))
-                }
-                _ => erreur(500, "Erreur du serveur."),
-            };
+            ctx.noter(Some(&c), "compte.mot_de_passe", json!({}));
+            return nouveau_jeton(ctx, &id_compte, json!({"ok": true}));
+        }
+        "/api/moi/sessions" => {
+            if let Err(e) = comptes::deconnecter_partout(&cfg.comptes, &id_compte) {
+                return executer(200, Err(e));
+            }
+            ctx.noter(Some(&c), "compte.sessions_fermees", json!({}));
+            return nouveau_jeton(ctx, &id_compte, json!({"ok": true}));
+        }
+        "/api/moi/totp/preparer" => return executer(200, comptes::preparer_totp(&cfg.comptes, &id_compte)),
+        "/api/moi/totp/activer" => {
+            let r = comptes::activer_totp(&cfg.comptes, &id_compte, donnees.get("code"));
+            if r.is_ok() {
+                ctx.noter(Some(&c), "compte.totp_active", json!({}));
+            }
+            return executer(200, r);
+        }
+        "/api/moi/totp/desactiver" => {
+            let r = comptes::desactiver_totp(&cfg.comptes, &id_compte, donnees.get("mot_de_passe"), donnees.get("code"));
+            if r.is_ok() {
+                ctx.noter(Some(&c), "compte.totp_retire", json!({}));
+            }
+            return executer(200, r);
         }
         "/api/moi/guide" => return executer(200, comptes::marquer_guide_fait(&cfg.comptes, &id_compte)),
         "/api/prets" => {
             let plafond = reglages::plafond(&cfg.reglages, &id_compte);
-            return executer(201, prets::ajouter(&cfg.prets, &donnees, &c, plafond));
+            let r = prets::ajouter(&cfg.prets, &donnees, &c, plafond);
+            if let Ok(p) = &r {
+                ctx.noter(Some(&c), "pret.ajout", resume_pret(p));
+            }
+            return executer(201, r);
         }
         "/api/reglages" => return executer(200, reglages::sauver(&cfg.reglages, &id_compte, &donnees)),
         "/api/synchro" => {
@@ -344,6 +414,7 @@ fn post(ctx: &Contexte, corps: Option<Vec<u8>>) -> Rep {
             }
             let Some(s) = cfg.synchro else { return erreur(400, "Synchro Black-Pearl non configurée.") };
             s.executer(true);
+            ctx.noter(Some(&c), "synchro.manuelle", json!({}));
             return json_rep(200, &etat_synchro(cfg, &c), None);
         }
         "/api/import/black-pearl" => {
@@ -351,7 +422,11 @@ fn post(ctx: &Contexte, corps: Option<Vec<u8>>) -> Rep {
                 return erreur(403, "Réservé à l'admin.");
             }
             let plafond = reglages::plafond(&cfg.reglages, &id_compte);
-            return executer(200, prets::importer_black_pearl(&cfg.prets, donnees.get("prets"), &c, plafond, false));
+            let r = prets::importer_black_pearl(&cfg.prets, donnees.get("prets"), &c, plafond, false);
+            if let Ok(v) = &r {
+                ctx.noter(Some(&c), "import.black_pearl", v.clone());
+            }
+            return executer(200, r);
         }
         "/api/discord/test" => {
             if !admin {
@@ -365,13 +440,21 @@ fn post(ctx: &Contexte, corps: Option<Vec<u8>>) -> Rep {
                 return erreur(403, "Réservé à l'admin.");
             }
             let Some(d) = cfg.discord else { return erreur(400, "Discord non configuré (LC_DISCORD_WEBHOOK).") };
-            return executer(200, d.sondage_manuel(&donnees));
+            let r = d.sondage_manuel(&donnees);
+            if let Ok(v) = &r {
+                ctx.noter(Some(&c), "client.sondage", v.clone());
+            }
+            return executer(200, r);
         }
         "/api/clients/badge" => {
             if !admin {
                 return erreur(403, "Réservé à l'admin.");
             }
-            return executer(200, clients::attribuer(&cfg.badges, &donnees, &c));
+            let r = clients::attribuer(&cfg.badges, &donnees, &c);
+            if let Ok(v) = &r {
+                ctx.noter(Some(&c), "client.badge", v.clone());
+            }
+            return executer(200, r);
         }
         "/api/comptes" => {
             if !admin {
@@ -381,51 +464,128 @@ fn post(ctx: &Contexte, corps: Option<Vec<u8>>) -> Rep {
             if !comptes::ROLES_GERES.contains(&role.as_str()) {
                 return erreur(400, "Rôle : banquier ou prêteur.");
             }
-            return executer(201, comptes::creer(&cfg.comptes, donnees.get("identifiant"), donnees.get("mot_de_passe"), &role, false, ""));
+            let r = comptes::creer(&cfg.comptes, donnees.get("identifiant"), donnees.get("mot_de_passe"), &role, false, "");
+            if let Ok(v) = &r {
+                ctx.noter(Some(&c), "compte.creation", json!({"identifiant": v["identifiant"], "role": role}));
+            }
+            return executer(201, r);
         }
         _ => {}
     }
-    if let Some((id, Some("rembourse"))) = route(&ctx.chemin, "/api/prets/") {
-        return executer(200, prets::marquer_rembourse(&cfg.prets, id, vrai(donnees.get("rembourse")), &c));
+    if let Some((id, suite)) = route(&ctx.chemin, "/api/prets/") {
+        return match suite {
+            Some("rembourse") => {
+                let rembourse = vrai(donnees.get("rembourse"));
+                let r = prets::marquer_rembourse(&cfg.prets, id, rembourse, &c);
+                if let Ok(p) = &r {
+                    let action = if rembourse { "pret.rembourse" } else { "pret.remboursement_annule" };
+                    ctx.noter(Some(&c), action, resume_pret(p));
+                }
+                executer(200, r)
+            }
+            Some("restaurer") => {
+                let r = prets::restaurer(&cfg.prets, id, &c);
+                if let Ok(p) = &r {
+                    ctx.noter(Some(&c), "pret.restaure", resume_pret(&Value::Object(p.clone())));
+                }
+                executer(200, r.map(|_| json!({"ok": true})))
+            }
+            None => match prets::modifier(&cfg.prets, id, &donnees, &c) {
+                Ok((p, changes)) => {
+                    if !changes.is_empty() {
+                        let mut details = resume_pret(&p);
+                        details["changes"] = json!(changes);
+                        ctx.noter(Some(&c), "pret.modifie", details);
+                    }
+                    json_rep(200, &p, None)
+                }
+                Err(e) => executer(200, Err(e)),
+            },
+            Some(_) => erreur(404, "Adresse inconnue."),
+        };
     }
     if let Some((id, suite)) = route(&ctx.chemin, "/api/comptes/") {
         if !admin {
             return erreur(403, "Réservé à l'admin.");
         }
-        return match suite {
-            None => executer(200, comptes::modifier_par_admin(&cfg.comptes, id, &donnees)),
-            Some("accepter") => executer(200, comptes::accepter(&cfg.comptes, id, &texte(donnees.get("role")))),
-            Some(_) => erreur(404, "Adresse inconnue."),
+        let r = match suite {
+            None => comptes::modifier_par_admin(&cfg.comptes, id, &donnees),
+            Some("accepter") => comptes::accepter(&cfg.comptes, id, &texte(donnees.get("role"))),
+            Some(_) => return erreur(404, "Adresse inconnue."),
         };
+        if let Ok(v) = &r {
+            // Ce qui a changé, sans jamais le mot de passe lui-même.
+            let mut details = json!({"identifiant": v["identifiant"]});
+            for cle in ["role", "actif"] {
+                if let Some(x) = donnees.get(cle) {
+                    details[cle] = x.clone();
+                }
+            }
+            if vrai(donnees.get("mot_de_passe")) {
+                details["mot_de_passe"] = json!("changé");
+            }
+            let action = if suite.is_some() { "compte.accepte" } else { "compte.modifie" };
+            ctx.noter(Some(&c), action, details);
+        }
+        return executer(200, r);
     }
     erreur(404, "Adresse inconnue.")
 }
 
 fn connexion(ctx: &Contexte, d: &Objet) -> Rep {
-    if bloque(false, &ctx.ip) {
+    let identifiant = texte(d.get("identifiant")).trim().to_lowercase();
+    if bloque(Limite::EchecAdresse, &ctx.ip) || bloque(Limite::EchecCompte, &identifiant) {
         return erreur(429, "Trop d'essais. Réessaie dans 15 minutes.");
     }
-    match comptes::authentifier(&ctx.cfg.comptes, d.get("identifiant"), d.get("mot_de_passe")) {
-        Err(DemandeEnAttente) => erreur(403, "Ta demande de compte attend encore la validation de l'admin."),
+    let echec = |raison: &str| {
+        noter(Limite::EchecAdresse, &ctx.ip);
+        noter(Limite::EchecCompte, &identifiant);
+        ctx.noter(None, "connexion.echec", json!({"identifiant": outils::tronquer(&identifiant, 40), "raison": raison}));
+    };
+    match comptes::authentifier(&ctx.cfg.comptes, d.get("identifiant"), d.get("mot_de_passe"), d.get("code")) {
+        Err(Refus::EnAttente) => erreur(403, "Ta demande de compte attend encore la validation de l'admin."),
+        Err(Refus::CodeRequis) => json_rep(401, &json!({"erreur": "Entre le code à 6 chiffres de ton appli d'authentification.", "code_requis": true}), None),
+        Err(Refus::CodeFaux) => {
+            echec("code");
+            json_rep(401, &json!({"erreur": "Code incorrect ou déjà utilisé.", "code_requis": true}), None)
+        }
         Ok(None) => {
-            noter(false, &ctx.ip);
+            echec("mot_de_passe");
             erreur(401, "Identifiant ou mot de passe incorrect.")
         }
         Ok(Some(c)) => {
+            ctx.noter(Some(&c), "connexion", json!({}));
             let jeton = comptes::creer_jeton(&ctx.cfg.cle_session, &c);
             json_rep(200, &comptes::public(&c), Some(ctx.cookie(&jeton, comptes::DUREE_S)))
         }
     }
 }
 
+/// Après un changement qui ferme les sessions du compte : celle-ci reçoit un jeton neuf.
+fn nouveau_jeton(ctx: &Contexte, id_compte: &str, reponse: Value) -> Rep {
+    match comptes::trouver(&ctx.cfg.comptes, id_compte) {
+        Ok(Some(nouveau)) => {
+            let jeton = comptes::creer_jeton(&ctx.cfg.cle_session, &nouveau);
+            json_rep(200, &reponse, Some(ctx.cookie(&jeton, comptes::DUREE_S)))
+        }
+        _ => erreur(500, "Erreur du serveur."),
+    }
+}
+
+/// Ce qu'on garde d'un prêt dans le journal.
+fn resume_pret(p: &Value) -> Value {
+    json!({"id": p["id"], "pseudo": p["pseudo"], "capital": p["capital"], "auteur": p["auteur_nom"]})
+}
+
 /// Demande de compte depuis la page de connexion : le compte attend l'accord de l'admin.
 fn demande(ctx: &Contexte, d: &Objet) -> Rep {
-    if bloque(true, &ctx.ip) {
+    if bloque(Limite::Demande, &ctx.ip) {
         return erreur(429, "Trop de demandes depuis cette adresse. Réessaie plus tard.");
     }
     match comptes::demander(&ctx.cfg.comptes, d) {
-        Ok(_) => {
-            noter(true, &ctx.ip);
+        Ok(v) => {
+            noter(Limite::Demande, &ctx.ip);
+            ctx.noter(None, "compte.demande", json!({"identifiant": v["identifiant"], "role": v["role"]}));
             json_rep(201, &json!({"ok": true}), None)
         }
         Err(e) => executer(200, Err(e)),
@@ -440,13 +600,22 @@ fn delete(ctx: &Contexte) -> Rep {
         Err(r) => return r,
     };
     if let Some((id, None)) = route(&ctx.chemin, "/api/prets/") {
-        return executer(200, prets::supprimer(&ctx.cfg.prets, id, &c).and_then(|_| ok()));
+        let r = prets::supprimer(&ctx.cfg.prets, id, &c);
+        if let Ok(p) = &r {
+            ctx.noter(Some(&c), "pret.supprime", resume_pret(&Value::Object(p.clone())));
+        }
+        return executer(200, r.and_then(|_| ok()));
     }
     if let Some((id, None)) = route(&ctx.chemin, "/api/comptes/") {
         if comptes::role(&c) != "admin" {
             return erreur(403, "Réservé à l'admin.");
         }
-        return executer(200, comptes::supprimer_par_admin(&ctx.cfg.comptes, id).and_then(|_| ok()));
+        let identifiant = comptes::trouver(&ctx.cfg.comptes, id).ok().flatten().map(|x| chaine_de(&x, "identifiant").to_string());
+        let r = comptes::supprimer_par_admin(&ctx.cfg.comptes, id);
+        if r.is_ok() {
+            ctx.noter(Some(&c), "compte.supprime", json!({"identifiant": identifiant}));
+        }
+        return executer(200, r.and_then(|_| ok()));
     }
     erreur(404, "Adresse inconnue.")
 }

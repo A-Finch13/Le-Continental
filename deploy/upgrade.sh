@@ -5,6 +5,8 @@
 # 3. Si tout va bien, supprime l'ancienne version (/opt/le-continental.old) et les envois restés dans /tmp.
 # Options : --donnees <archive>  données du PC (copiées seulement si le serveur n'en a pas)
 #           --garder             garde l'ancienne version dans /opt/le-continental.old
+#           --sauvegarde <archive>  copie d'abord les données actuelles du serveur dans cette archive
+#                                (deploy.ps1 la rapatrie ensuite sur le PC)
 #           --reinitialiser      efface les données du serveur (comptes, prêts, réglages) avant
 #                                d'installer, après confirmation : on repart de zéro
 set -eu
@@ -13,16 +15,26 @@ APP=/opt/le-continental
 SUDO=""; [ "$(id -u)" = 0 ] || SUDO="sudo"
 command -v systemctl >/dev/null || { echo "systemd introuvable sur ce serveur."; exit 1; }
 
-DONNEES=""; CLEAN=1; REINIT=0
+DONNEES=""; CLEAN=1; REINIT=0; SAUVEGARDE=""
 while [ $# -gt 0 ]; do
   case "$1" in
     --donnees) DONNEES="$2"; shift 2 ;;
     --garder) CLEAN=0; shift ;;
     --clean) CLEAN=1; shift ;;
     --reinitialiser) REINIT=1; shift ;;
+    --sauvegarde) SAUVEGARDE="$2"; shift 2 ;;
     *) echo "Option inconnue : $1"; exit 1 ;;
   esac
 done
+
+# Copie des données avant toute modification (et avant un éventuel effacement) : lisible seulement
+# par l'utilisateur qui déploie, le temps que deploy.ps1 la récupère.
+if [ -n "$SAUVEGARDE" ] && $SUDO test -d /var/lib/le-continental; then
+  $SUDO sh -c 'umask 077; tar -czf "$1" -C /var/lib/le-continental --exclude=./sauvegardes --exclude=./session.key .' sh "$SAUVEGARDE"
+  $SUDO chown "$(id -u):$(id -g)" "$SAUVEGARDE"
+  chmod 600 "$SAUVEGARDE"
+  echo "Données du serveur copiées (rapatriées sur le PC à la fin)."
+fi
 
 if [ "$REINIT" = 1 ]; then
   echo

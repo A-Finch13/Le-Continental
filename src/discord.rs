@@ -156,7 +156,7 @@ impl Discord {
 
     fn charger_annonces(&self) -> Result<Objet, String> {
         match outils::lire_json(&self.annonces) {
-            Ok(Some(Value::Object(o))) => Ok(o),
+            Ok(Some(Value::Object(o))) => Ok(clients::recle(o)),
             Ok(_) => Ok(Objet::new()),
             Err(e) => Err(format!("annonces.json illisible : {e:?}")),
         }
@@ -227,6 +227,8 @@ impl Discord {
                         clients::decider(&self.badges, &c.pseudo, c.badge.as_deref(), Some(c.niveau), &par)
                     };
                     decision.map_err(|e| format!("{e:?}"))?;
+                    crate::journal::noter(&self.prets.with_file_name("journal.jsonl"), None, "", "client.vote_discord",
+                        json!({"pseudo": c.pseudo, "niveau": c.niveau, "accepte": accepte, "oui": oui, "non": non}));
                     if accepte { "accepte" } else { "refuse" }
                 }
             };

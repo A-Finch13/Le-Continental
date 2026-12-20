@@ -20,17 +20,30 @@ le-continental admin <identifiant>
 
 Pour avoir un compte, une personne le **demande depuis la page de connexion** (onglet « Demander un compte ») : elle choisit son identifiant, son mot de passe et le rôle voulu, et peut laisser un message. Elle ne peut pas se connecter tant que l'admin n'a pas accepté. Dans l'onglet **Admin**, la section « Demandes de compte » (avec un compteur sur l'onglet) permet d'accepter, avec le rôle demandé ou un autre, ou de refuser (la demande est supprimée). Une même adresse ne peut envoyer que 3 demandes par heure, et 50 demandes au plus peuvent attendre.
 
-L'admin peut aussi créer un compte directement, avec un mot de passe de départ. Chacun peut changer le sien avec le bouton **Mot de passe**. Désactiver un compte, changer son rôle ou son mot de passe le déconnecte aussitôt. Supprimer un compte garde ses prêts.
+L'admin peut aussi créer un compte directement, avec un mot de passe de départ. Désactiver un compte, changer son rôle ou son mot de passe le déconnecte aussitôt. Supprimer un compte garde ses prêts.
 
-Les mots de passe sont gardés hachés (PBKDF2). Après 5 essais de connexion ratés, l'adresse doit attendre 15 minutes.
+Le bouton **Sécurité** (en haut) permet à chacun de :
+
+- changer son **mot de passe** (ses autres appareils sont déconnectés) ;
+- activer la **double authentification** : un code à 6 chiffres donné par une appli (Google Authenticator, Aegis, 2FAS…) est ensuite demandé à chaque connexion, après le mot de passe. Pour la retirer, il faut le mot de passe et un code. **Téléphone perdu** : l'admin donne un nouveau mot de passe au compte (onglet Admin), ce qui retire aussi la double authentification ; pour l'admin lui-même, `le-continental admin <identifiant>` sur le serveur fait de même ;
+- **déconnecter ses autres appareils** (celui-ci reste connecté).
+
+### Protections
+
+- Mots de passe hachés (PBKDF2-SHA256, 600 000 itérations) ; sessions signées (HMAC), cookie `HttpOnly`, `SameSite=Strict`, `Secure` en HTTPS, valable 30 jours.
+- Limite d'essais de connexion : 5 échecs en 15 minutes bloquent l'**adresse** 15 minutes ; 10 échecs en 15 minutes sur un même **identifiant** (même depuis des adresses différentes) bloquent cet identifiant 15 minutes. Un code de double authentification faux compte comme un échec.
+- En-têtes : CSP stricte (aucun script en ligne), HSTS, `Referrer-Policy: no-referrer`, `Permissions-Policy`, pas d'affichage dans un cadre.
+- Au plus 64 requêtes traitées en même temps : au-delà, le serveur répond « occupé » (503) au lieu de s'épuiser.
+- **Journal des actions** (`journal.jsonl`, onglet Admin) : connexions (réussies et refusées, avec l'adresse), prêts ajoutés, modifiés, remboursés, supprimés et restaurés, comptes, badges, votes Discord, sécurité des comptes. Jamais de mot de passe ni de code.
+- **Corbeille** : un prêt supprimé y reste 30 jours (en bas de l'Historique) ; son auteur, un banquier ou l'admin peut le restaurer.
 
 ## Fonctionnalités
 
 La page a trois onglets :
 
 - **Menu** : saisie d'un prêt. Pseudo et somme suffisent : le bloc **Conditions** (taux, malus par jour de retard, dates, échéances rapides) est pré-rempli par les **Réglages** du compte (taux de départ, malus, délai de remboursement, taux maximum en retard). Aperçu en direct du montant à rembourser et de ce que coûtera un retard. Alertes des prêts en retard et à rendre bientôt.
-- **Historique** : en haut, **tes chiffres** (calculés sur tes propres prêts : nombre, total prêté, reste à encaisser, retards). Puis le **résumé par banquier / prêteur** : nombre de prêts, perles prêtées, gains (intérêts des prêts remboursés, et en petit ceux à venir), en cours (dont en retard) et remboursés ; admin et banquiers voient tout le monde, un prêteur sa propre ligne. Chaque ligne a un bouton **Voir tous ses prêts** (et la ligne Total **Voir tous les prêts**) : c'est lui qui affiche, en dessous, le **détail** (une carte par prêt, recherche par pseudo, filtres par statut, « Marquer remboursé » / « Supprimer »), que **Masquer** referme.
-- **Admin** (visible seulement par l'admin) : demandes de compte à accepter ou refuser, création directe de comptes, liste filtrable par rôle, changement de rôle, nouveau mot de passe, désactivation et suppression.
+- **Historique** : en haut, **tes chiffres** (calculés sur tes propres prêts : nombre, total prêté, reste à encaisser, retards). Puis le **résumé par banquier / prêteur** : nombre de prêts, perles prêtées, gains (intérêts des prêts remboursés, et en petit ceux à venir), en cours (dont en retard) et remboursés ; admin et banquiers voient tout le monde, un prêteur sa propre ligne. Chaque ligne a un bouton **Voir tous ses prêts** (et la ligne Total **Voir tous les prêts**) : c'est lui qui affiche, en dessous, le **détail** (une carte par prêt, recherche par pseudo, filtres par statut, « Marquer remboursé » / « Modifier » / « Supprimer »), que **Masquer** referme. **Modifier** change le pseudo, la somme, le taux, le malus, les dates ou la note d'un prêt (le remboursement et le taux maximum en retard sont gardés ; la carte indique ensuite qui l'a modifié et quand). Les prêts repris de Black-Pearl se modifient dans Black-Pearl.
+- **Admin** (visible seulement par l'admin) : demandes de compte à accepter ou refuser, création directe de comptes, liste filtrable par rôle, changement de rôle, nouveau mot de passe, désactivation et suppression ; badges des clients ; **journal des actions** (les 500 dernières, avec recherche).
 
 L'onglet ouvert est gardé dans l'adresse (`#menu`, `#historique`, `#admin`).
 
@@ -49,7 +62,7 @@ L'onglet ouvert est gardé dans l'adresse (`#menu`, `#historique`, `#admin`).
 | **Nouveau client** | automatique : aucun prêt encore remboursé |
 | **Signalé** | automatique : un prêt impayé plus de 7 jours après l'échéance (le client ne passe alors plus en validation ; un badge déjà donné reste, à retirer à la main si le groupe le décide) |
 
-Tout est calculé sur **tous** les prêts du client, quel que soit le banquier ou le prêteur qui les a faits (pseudo sans tenir compte des majuscules). Les badges s'affichent sur les cartes de l'Historique et, dans le Menu, sur la fiche du client qui apparaît en tapant son pseudo. Un prêteur voit tous les badges, mais pas la progression, et les chiffres seulement des clients à qui il a prêté. Les décisions (badge donné ou passage refusé, par qui, quand) sont gardées dans `badges.json` ; les seuils sont dans `CONDITIONS` (`src/clients.rs`).
+Tout est calculé sur **tous** les prêts du client, quel que soit le banquier ou le prêteur qui les a faits (pseudo sans tenir compte des majuscules ni des émojis : « Linven 🪐 » et « Linven » sont le même client). Les badges s'affichent sur les cartes de l'Historique et, dans le Menu, sur la fiche du client qui apparaît en tapant son pseudo. Un prêteur voit tous les badges, mais pas la progression, et les chiffres seulement des clients à qui il a prêté. Les décisions (badge donné ou passage refusé, par qui, quand) sont gardées dans `badges.json` ; les seuils sont dans `CONDITIONS` (`src/clients.rs`).
 
 **Sondages Discord** : quand un client passe en validation, un sondage de **24 h** (OUI / NON) part dans un salon Discord, en mentionnant le rôle Banquier (`ROLES` dans `src/discord.rs`), avec au-dessus le nombre de prêts et la somme totale empruntée : « X respecte les conditions de passage en tant que client fidèle, validez-vous son passage en tant que client fidèle ? » (« client VIP » pour VIP). Le serveur relit le sondage chaque minute : dès que **4 personnes** ont voté, ou à la fin des 24 h, la décision est appliquée sur le site : plus de OUI que de NON, le badge est donné ; sinon (égalité comprise), le passage est refusé. La carte du client indique « vote Discord (3 OUI, 1 NON) ». Si l'admin décide à la main avant la fin du vote, sa décision est gardée. Un sondage terminé sans aucun vote ne décide rien. Au premier démarrage, les clients déjà en validation ne reçoivent pas de sondage automatique : le bouton **Envoyer le sondage Discord** (Admin › Badges des clients) le lance, et sert aussi à le relancer.
 
@@ -121,10 +134,12 @@ Les données sont dans `data/` (dossier courant, ou `LC_DATA`), qui n'est jamais
 | Fichier | Contenu |
 |---|---|
 | `prets.json` | les prêts |
-| `comptes.json` | les comptes (mots de passe hachés) |
+| `comptes.json` | les comptes (mots de passe hachés, clés de double authentification) |
 | `reglages.json` | les réglages de chaque compte (valeurs pré-remplies, taux maximum) |
 | `session.key` | clé qui signe les sessions (la supprimer déconnecte tout le monde) |
-| `sauvegardes/` | les 30 dernières versions de `prets.json`, copiées avant chaque modification |
+| `corbeille.json` | les prêts supprimés depuis moins de 30 jours |
+| `journal.jsonl` | le journal des actions (archivé dans `journal.1.jsonl` au-delà de 2 Mo) |
+| `sauvegardes/` | les 30 dernières versions de `prets.json`, `comptes.json` et `badges.json`, copiées avant chaque modification |
 
 ## Mettre en ligne (accès pour les autres)
 
@@ -143,6 +158,8 @@ Au premier déploiement, dans le terminal :
 4. la **confirmation** pour l'ouvrir à Internet (Funnel). Si Funnel n'est pas encore autorisé sur ton compte Tailscale, un lien s'affiche pour l'activer : relance ensuite `.\deploy.ps1`.
 
 Puis, une fois, dans la console Tailscale : **Machines › le-continental › Disable key expiry**, sinon la machine se déconnecte au bout de 180 jours.
+
+À chaque déploiement, une **copie des données du serveur** (prise avant la mise à jour) est rapatriée dans `sauvegardes-serveur\` sur le PC (les 20 dernières sont gardées ; dossier jamais envoyé sur GitHub, à ne pas partager : il contient les comptes).
 
 Les mises à jour se font avec la même commande : rien n'est redemandé, les données du serveur ne sont jamais écrasées, et si la nouvelle version ne répond pas, l'ancienne est remise. Une fois la nouvelle version vérifiée, l'ancienne et les envois sont supprimés du serveur (`-GarderAncienne` pour la garder). Pour repartir de zéro sur le serveur (comptes, prêts et réglages effacés, après avoir tapé `SUPPRIMER`) : `.\deploy.ps1 -Reinitialiser`.
 
@@ -164,8 +181,10 @@ src/
   main.rs                   démarrage, commandes admin et a-un-admin
   serveur.rs                serveur web (API, connexion, limite d'essais, fichiers de la page)
   pret.rs                   règles de calcul (intérêts, malus de retard, arrondi)
-  prets.rs                  enregistrement des prêts, droits d'accès, import Black-Pearl
-  comptes.rs                comptes, mots de passe et sessions
+  prets.rs                  enregistrement, modification et corbeille des prêts, droits d'accès, import Black-Pearl
+  comptes.rs                comptes, mots de passe, sessions et double authentification
+  totp.rs                   codes de double authentification (TOTP)
+  journal.rs                journal des actions
   reglages.rs               réglages de chaque compte
   synchro.rs                synchro automatique depuis Black-Pearl
   clients.rs                badges des clients (en validation, Fidèle et VIP donnés par l'admin, Signalé)

@@ -8,7 +8,7 @@ const formulaire = $("formulaire");
 let moi = null;
 let prets = [];
 let comptes = [];
-let clients = {}; // badges des clients, par pseudo en minuscules (calculés par le serveur)
+let clients = {}; // badges des clients, par pseudo en minuscules sans émojis (calculés par le serveur)
 let conditions = null; // seuils des badges
 let filtrePrets = "";
 let filtreComptes = "";
@@ -27,11 +27,9 @@ const pluriel = (n, mot) => `${n} ${mot}${n > 1 ? "s" : ""}`;
 const ROLES = { admin: "Admin", banquier: "Banquier", preteur: "Prêteur" };
 const STATUTS = { en_cours: "En cours", en_retard: "En retard", rembourse: "Remboursé" };
 
-function echapper(texte) {
-  const div = document.createElement("div");
-  div.textContent = texte ?? "";
-  return div.innerHTML;
-}
+// Texte sûr dans du HTML, y compris entre guillemets d'un attribut (title="…", aria-label="…").
+const ECHAPPES = { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" };
+const echapper = (texte) => String(texte ?? "").replace(/[&<>"']/g, (c) => ECHAPPES[c]);
 
 async function api(methode, adresse, corps) {
   const reponse = await fetch(adresse, {
@@ -106,11 +104,16 @@ $("deconnexion").addEventListener("click", async () => {
   location.href = "/login.html";
 });
 
+// Panneau « Sécurité » : mot de passe, double authentification, appareils connectés.
 $("bouton-mdp").addEventListener("click", () => {
-  $("form-mdp").hidden = !$("form-mdp").hidden;
-  if (!$("form-mdp").hidden) $("form-mdp").actuel.focus();
+  const panneau = $("panneau-securite");
+  panneau.hidden = !panneau.hidden;
+  if (!panneau.hidden) {
+    majTotp();
+    $("form-mdp").actuel.focus();
+  }
 });
-$("fermer-mdp").addEventListener("click", () => ($("form-mdp").hidden = true));
+$("fermer-mdp").addEventListener("click", () => ($("panneau-securite").hidden = true));
 
 $("form-mdp").addEventListener("submit", async (e) => {
   e.preventDefault();
@@ -122,6 +125,69 @@ $("form-mdp").addEventListener("submit", async (e) => {
   } catch (err) {
     afficherMessage($("message-mdp"), err.message, "erreur");
   }
+});
+
+function majTotp() {
+  const actif = Boolean(moi?.totp);
+  $("etat-totp").textContent = actif ? "Active" : "Inactive";
+  $("etat-totp").className = `tag ${actif ? "tag-actif" : "tag-inactif"}`;
+  $("totp-inactif").hidden = actif;
+  $("form-totp-retirer").hidden = !actif;
+  if (actif) $("totp-etapes").hidden = true;
+}
+
+$("totp-preparer").addEventListener("click", async () => {
+  try {
+    const r = await api("POST", "/api/moi/totp/preparer", {});
+    $("totp-cle").textContent = r.cle.match(/.{1,4}/g).join(" "); // par groupes de 4, plus facile à recopier
+    $("totp-lien").href = r.lien;
+    $("totp-etapes").hidden = false;
+    $("totp-preparer").hidden = true;
+    afficherMessage($("message-totp"), "");
+    $("form-totp-activer").code.focus();
+  } catch (err) {
+    afficherMessage($("message-totp"), err.message, "erreur");
+  }
+});
+
+$("form-totp-activer").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  try {
+    moi = await api("POST", "/api/moi/totp/activer", { code: e.target.code.value });
+    e.target.reset();
+    $("totp-preparer").hidden = false;
+    majTotp();
+    afficherMessage($("message-totp"), "Double authentification activée : le code sera demandé à chaque connexion.", "ok");
+  } catch (err) {
+    afficherMessage($("message-totp"), err.message, "erreur");
+  }
+});
+
+$("form-totp-retirer").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  try {
+    moi = await api("POST", "/api/moi/totp/desactiver", Object.fromEntries(new FormData(e.target)));
+    e.target.reset();
+    majTotp();
+    afficherMessage($("message-totp"), "Double authentification retirée.", "ok");
+  } catch (err) {
+    afficherMessage($("message-totp"), err.message, "erreur");
+  }
+});
+
+$("fermer-sessions").addEventListener("click", async (e) => {
+  if (!confirme(e.target, () => {
+    e.target.classList.remove("confirm");
+    e.target.textContent = "Déconnecter mes autres appareils";
+  })) return;
+  try {
+    await api("POST", "/api/moi/sessions", {});
+    afficherMessage($("message-sessions"), "Tes autres appareils sont déconnectés. Celui-ci reste connecté.", "ok");
+  } catch (err) {
+    afficherMessage($("message-sessions"), err.message, "erreur");
+  }
+  e.target.classList.remove("confirm");
+  e.target.textContent = "Déconnecter mes autres appareils";
 });
 
 // ---------- Menu : saisie d'un prêt ----------
@@ -334,7 +400,12 @@ $("alertes").addEventListener("click", (e) => {
 
 let voitEligibilite = false;
 let etatDiscord = null; // admin : sondages Discord actifs, et la dernière erreur
-const clientDe = (pseudo) => clients[pseudo.trim().toLowerCase()];
+// Même règle que clients::cle (src/clients.rs) : émojis et symboles ne comptent pas.
+function cleClient(pseudo) {
+  const cle = pseudo.replace(/[^\p{Alphabetic}\p{N}\-_.'\s]/gu, " ").split(/\s+/).filter(Boolean).join(" ").toLowerCase();
+  return cle || pseudo.trim().toLowerCase();
+}
+const clientDe = (pseudo) => clients[cleClient(pseudo)];
 // 45 000 -> « 45k » (arrondi vers le bas : on n'annonce pas un seuil pas encore atteint).
 const enK = (v) => `${String(Math.floor(v / 100) / 10).replace(".", ",")}k`;
 const jours1 = (v) => `${String(Math.round(Math.abs(v) * 10) / 10).replace(".", ",")} j`;
@@ -412,7 +483,10 @@ function sousTitre(p) {
   return `Échéance dans ${pluriel(j, "jour")}`;
 }
 
+let enEdition = null; // id du prêt dont la carte montre le formulaire de modification
+
 function cartePret(p, voitTout) {
+  if (p.id === enEdition) return carteEdition(p);
   const auteur = voitTout && p.auteur_nom ? `<div><dt>Par</dt><dd>${echapper(p.auteur_nom)}</dd></div>` : "";
   return `
     <article class="card loan ${p.statut === "en_retard" ? "is-late" : ""}">
@@ -441,7 +515,37 @@ function cartePret(p, voitTout) {
         ${auteur}
       </dl>
       ${p.note ? `<p class="loan-note">${echapper(p.note)}</p>` : ""}
+      ${p.modifie_le ? `<p class="modifie">Modifié le ${dateCourte(p.modifie_le)}${p.modifie_par ? ` par ${echapper(p.modifie_par)}` : ""}</p>` : ""}
       <div class="loan-actions">${actionsPret(p)}</div>
+    </article>`;
+}
+
+// Formulaire de modification, à la place de la carte.
+function carteEdition(p) {
+  const champ = (nom, label, valeur, attributs = "") =>
+    `<label class="field"><span class="label">${label}</span><span class="input-wrap leger"><input name="${nom}" value="${echapper(valeur)}" ${attributs}></span></label>`;
+  return `
+    <article class="card loan edition">
+      <form class="form-edition" data-id="${p.id}" novalidate>
+        <div class="loan-head">
+          <span class="avatar">${echapper(p.pseudo.charAt(0))}</span>
+          <div class="loan-who"><strong>Modifier le prêt</strong><span>Le remboursement et le taux maximum en retard sont gardés.</span></div>
+        </div>
+        ${champ("pseudo", "Pseudo", p.pseudo, 'maxlength="40" autocomplete="off"')}
+        <div class="fields">
+          ${champ("capital", `Somme prêtée (${UNITE})`, p.capital, 'inputmode="numeric"')}
+          ${champ("taux", "Taux (%)", enTexte(p.taux), 'inputmode="decimal"')}
+          ${champ("malus", "Malus par jour (%)", enTexte(p.malus), 'inputmode="decimal"')}
+          ${champ("date_pret", "Prêté le", p.date_pret, 'type="date"')}
+          ${champ("date_rendu", "Échéance", p.date_rendu, 'type="date"')}
+        </div>
+        ${champ("note", "Note", p.note || "", 'maxlength="200" autocomplete="off"')}
+        <p class="message erreur" role="status"></p>
+        <div class="loan-actions">
+          <button type="submit" class="btn primary">Enregistrer</button>
+          <button type="button" class="ghost" data-action="annuler" data-id="${p.id}">Annuler</button>
+        </div>
+      </form>
     </article>`;
 }
 
@@ -454,6 +558,7 @@ function actionsPret(p) {
       ? `<button type="button" class="ghost" data-action="rembourse" data-id="${p.id}">Annuler le remboursement</button>`
       : `<button type="button" class="btn primary" data-action="rembourse" data-id="${p.id}">Marquer remboursé</button>`
   }
+        <button type="button" class="ghost" data-action="modifier" data-id="${p.id}">Modifier</button>
         <button type="button" class="ghost danger" data-action="supprimer" data-id="${p.id}">Supprimer</button>`;
 }
 
@@ -571,17 +676,41 @@ $("liste").addEventListener("click", async (e) => {
   if (!bouton) return;
   const pret = prets.find((p) => p.id === bouton.dataset.id);
   if (!pret) return;
+  if (bouton.dataset.action === "modifier" || bouton.dataset.action === "annuler") {
+    enEdition = bouton.dataset.action === "modifier" ? pret.id : null;
+    afficherPrets();
+    if (enEdition) document.querySelector(`.form-edition[data-id="${pret.id}"]`)?.pseudo.focus();
+    return;
+  }
   try {
     if (bouton.dataset.action === "rembourse") {
       await api("POST", `/api/prets/${pret.id}/rembourse`, { rembourse: pret.statut !== "rembourse" });
+      afficherMessage($("message-historique"), "");
     } else {
       if (!confirme(bouton, afficherPrets)) return;
       await api("DELETE", `/api/prets/${pret.id}`);
+      afficherMessage($("message-historique"), `Prêt à ${pret.pseudo} mis à la corbeille (restaurable pendant 30 jours, en bas de la page).`, "ok");
     }
-    afficherMessage($("message-historique"), "");
     await chargerPrets();
   } catch (err) {
     afficherMessage($("message-historique"), err.message, "erreur");
+  }
+});
+
+$("liste").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const form = e.target.closest(".form-edition");
+  if (!form) return;
+  const bouton = form.querySelector("[type=submit]");
+  bouton.disabled = true;
+  try {
+    const p = await api("POST", `/api/prets/${form.dataset.id}`, Object.fromEntries(new FormData(form)));
+    enEdition = null;
+    afficherMessage($("message-historique"), `Prêt à ${p.pseudo} modifié : ${montant(p.a_rembourser)} à rembourser.`, "ok");
+    await chargerPrets();
+  } catch (err) {
+    afficherMessage(form.querySelector(".message"), err.message, "erreur");
+    bouton.disabled = false;
   }
 });
 
@@ -629,13 +758,60 @@ brancherFiltres($("filtres-prets"), (f) => {
 });
 
 async function chargerPrets() {
-  const [liste, badges] = await Promise.all([api("GET", "/api/prets"), api("GET", "/api/clients")]);
+  const [liste, badges, supprimes] = await Promise.all([api("GET", "/api/prets"), api("GET", "/api/clients"), api("GET", "/api/corbeille")]);
   prets = liste;
+  corbeille = supprimes;
+  if (enEdition && !prets.some((p) => p.id === enEdition)) enEdition = null;
+  afficherCorbeille();
   ({ clients, conditions, voit_progression: voitEligibilite, discord: etatDiscord = null } = badges);
   afficherPrets();
   majFicheClient();
   if (moi.role === "admin") afficherClientsAdmin();
 }
+
+// ---------- Corbeille : prêts supprimés, gardés 30 jours ----------
+
+let corbeille = [];
+
+function carteSupprime(p) {
+  return `
+    <article class="card loan supprime">
+      <div class="loan-head">
+        <span class="avatar">${echapper(p.pseudo.charAt(0))}</span>
+        <div class="loan-who">
+          <strong>${echapper(p.pseudo)}</strong>
+          <span>Supprimé le ${dateCourte(p.supprime_le)}${p.supprime_par ? ` par ${echapper(p.supprime_par)}` : ""}</span>
+        </div>
+        <span class="badge ${p.statut}">${STATUTS[p.statut]}</span>
+      </div>
+      <p class="small">${montant(p.capital)} prêtées le ${dateCourte(p.date_pret)}, échéance le ${dateCourte(p.date_rendu)}${
+        p.auteur_nom && moi.role !== "preteur" ? `, par ${echapper(p.auteur_nom)}` : ""}</p>
+      <div class="loan-actions">
+        <button type="button" class="ghost" data-restaurer="${p.id}">Restaurer</button>
+      </div>
+    </article>`;
+}
+
+function afficherCorbeille() {
+  $("corbeille").hidden = !corbeille.length;
+  $("compteur-corbeille").textContent = corbeille.length;
+  $("liste-corbeille").innerHTML = corbeille.map(carteSupprime).join("");
+}
+
+$("liste-corbeille").addEventListener("click", async (e) => {
+  const bouton = e.target.closest("button[data-restaurer]");
+  if (!bouton) return;
+  const p = corbeille.find((x) => x.id === bouton.dataset.restaurer);
+  bouton.disabled = true;
+  try {
+    await api("POST", `/api/prets/${bouton.dataset.restaurer}/restaurer`, {});
+    afficherMessage($("message-corbeille"), `Prêt à ${p?.pseudo ?? "?"} restauré.`, "ok");
+    await chargerPrets();
+  } catch (err) {
+    afficherMessage($("message-corbeille"), err.message, "erreur");
+    bouton.disabled = false;
+  }
+});
 
 // ---------- Synchro automatique depuis Black-Pearl ----------
 
@@ -686,7 +862,7 @@ $("synchro-lancer").addEventListener("click", async () => {
 
 // La synchro tourne sur le serveur : la page se met à jour toute seule chaque minute.
 setInterval(() => {
-  if (document.hidden || !moi) return;
+  if (document.hidden || !moi || enEdition) return; // pas pendant une modification : elle serait effacée
   chargerPrets().catch(() => {});
   chargerSynchro().catch(() => {});
 }, 60000);
@@ -735,6 +911,7 @@ function carteCompte(c) {
       <dl class="infos">
         <div><dt>Créé le</dt><dd>${dateCourte(c.cree_le)}</dd></div>
         <div><dt>Dernière connexion</dt><dd>${connexion}</dd></div>
+        <div><dt>Double auth.</dt><dd>${c.totp ? "active" : "non"}</dd></div>
       </dl>
       ${
         gere
@@ -862,7 +1039,8 @@ $("liste-comptes").addEventListener("submit", async (e) => {
   e.preventDefault();
   const form = e.target.closest(".ligne-saisie");
   const c = comptes.find((x) => x.id === form.dataset.id);
-  await modifierCompte(c.id, { mot_de_passe: form.mot_de_passe.value }, `Nouveau mot de passe de « ${c.identifiant} » enregistré.`);
+  await modifierCompte(c.id, { mot_de_passe: form.mot_de_passe.value },
+    `Nouveau mot de passe de « ${c.identifiant} » enregistré${c.totp ? " ; sa double authentification est retirée (à réactiver depuis son compte)" : ""}.`);
 });
 
 $("recherche-compte").addEventListener("input", afficherComptes);
@@ -985,6 +1163,82 @@ brancherFiltres($("filtres-clients"), (f) => {
   afficherClientsAdmin();
 });
 
+// ---------- Admin : journal des actions ----------
+
+let journal = [];
+const ACTIONS = {
+  "connexion": "Connexion",
+  "connexion.echec": "Connexion refusée",
+  "deconnexion": "Déconnexion",
+  "pret.ajout": "Prêt ajouté",
+  "pret.modifie": "Prêt modifié",
+  "pret.rembourse": "Prêt remboursé",
+  "pret.remboursement_annule": "Remboursement annulé",
+  "pret.supprime": "Prêt supprimé",
+  "pret.restaure": "Prêt restauré",
+  "compte.demande": "Demande de compte",
+  "compte.creation": "Compte créé",
+  "compte.accepte": "Demande acceptée",
+  "compte.modifie": "Compte modifié",
+  "compte.supprime": "Compte supprimé",
+  "compte.mot_de_passe": "Mot de passe changé",
+  "compte.sessions_fermees": "Autres appareils déconnectés",
+  "compte.totp_active": "Double authentification activée",
+  "compte.totp_retire": "Double authentification retirée",
+  "client.badge": "Badge client",
+  "client.sondage": "Sondage Discord envoyé",
+  "client.vote_discord": "Vote Discord appliqué",
+  "import.black_pearl": "Import Black-Pearl",
+  "synchro.manuelle": "Synchro lancée",
+};
+const CHAMPS = { pseudo: "pseudo", capital: "somme", taux: "taux", malus: "malus", date_pret: "date du prêt", date_rendu: "échéance", note: "note" };
+
+// Détail lisible d'une ligne du journal.
+function detailJournal(l) {
+  const d = l.details || {};
+  switch (l.action) {
+    case "connexion.echec": return `${d.identifiant || "?"} (${d.raison === "code" ? "code faux" : "mauvais mot de passe"})`;
+    case "pret.ajout": case "pret.rembourse": case "pret.remboursement_annule": case "pret.supprime": case "pret.restaure":
+      return `${d.pseudo} · ${montant(d.capital ?? 0)}${d.auteur ? ` · prêt de ${d.auteur}` : ""}`;
+    case "pret.modifie": return `${d.pseudo} : ${(d.changes || []).map((c) => CHAMPS[c] || c).join(", ")}`;
+    case "compte.demande": case "compte.creation": case "compte.accepte":
+      return `${d.identifiant ?? ""}${d.role ? ` (${ROLES[d.role] || d.role})` : ""}`;
+    case "compte.modifie":
+      return [d.identifiant, d.role && `rôle ${ROLES[d.role] || d.role}`, "actif" in d && (d.actif ? "réactivé" : "désactivé"), d.mot_de_passe && "nouveau mot de passe"]
+        .filter(Boolean).join(" · ");
+    case "compte.supprime": return d.identifiant ?? "";
+    case "client.badge": return `${d.pseudo} : ${d.refuse ? `${NOMS_BADGES[d.refuse]} refusé` : d.badge ? NOMS_BADGES[d.badge] : "badge retiré"}`;
+    case "client.sondage": return `${d.pseudo} (${NOMS_BADGES[d.niveau] || d.niveau})`;
+    case "client.vote_discord": return `${d.pseudo} : ${NOMS_BADGES[d.niveau] || d.niveau} ${d.accepte ? "accordé" : "refusé"} (${d.oui} OUI, ${d.non} NON)`;
+    case "import.black_pearl": return `${d.ajoutes ?? 0} ajouté(s), ${d.mis_a_jour ?? 0} mis à jour`;
+    default: return "";
+  }
+}
+
+function afficherJournal() {
+  const recherche = $("recherche-journal").value.trim().toLowerCase();
+  const lignes = journal
+    .map((l) => ({ l, action: ACTIONS[l.action] || l.action, detail: detailJournal(l) }))
+    .filter(({ l, action, detail }) => !recherche || [l.par, action, detail, l.ip].some((t) => (t || "").toLowerCase().includes(recherche)))
+    .slice(0, 200);
+  $("lignes-journal").innerHTML = lignes.length
+    ? lignes.map(({ l, action, detail }) => `
+      <tr class="${l.action === "connexion.echec" ? "alerte-ligne" : ""}">
+        <td>${dateCourte(l.le)} <small>${l.le.slice(11, 16)}</small></td>
+        <td>${echapper(l.par || (l.action === "client.vote_discord" ? "Discord" : "—"))}${l.ip ? `<small>${echapper(l.ip)}</small>` : ""}</td>
+        <td>${echapper(action)}</td>
+        <td class="detail-journal">${echapper(detail)}</td>
+      </tr>`).join("")
+    : '<tr><td colspan="4" class="small">Aucune action pour cette recherche.</td></tr>';
+}
+
+async function chargerJournal() {
+  journal = await api("GET", "/api/journal");
+  afficherJournal();
+}
+$("recherche-journal").addEventListener("input", afficherJournal);
+$("actualiser-journal").addEventListener("click", () => chargerJournal().catch(() => {}));
+
 async function demarrer() {
   moi = await api("GET", "/api/moi");
   $("qui").innerHTML = `<b>${echapper(moi.identifiant)}</b> <span class="badge role-${moi.role}">${ROLES[moi.role]}</span>`;
@@ -994,7 +1248,7 @@ async function demarrer() {
   await chargerReglages();
   await chargerPrets();
   await chargerSynchro();
-  if (moi.role === "admin") await chargerComptes();
+  if (moi.role === "admin") await Promise.all([chargerComptes(), chargerJournal()]);
   if (!moi.guide_fait) ouvrirGuide(true); // obligatoire tant qu'il n'a pas été suivi jusqu'au bout
 }
 
@@ -1058,7 +1312,7 @@ function etapesDuGuide() {
   }
   liste.push(
     { cible: ".topbar-droite", titre: "Ton compte",
-      texte: "<b>Guide</b> relance cette visite, <b>Mot de passe</b> change le tien, <b>Déconnexion</b> pour quitter." },
+      texte: "<b>Guide</b> relance cette visite, <b>Sécurité</b> pour ton mot de passe, la double authentification et tes appareils, <b>Déconnexion</b> pour quitter." },
     { vue: "menu", titre: "C'est parti !", texte: "Tu sais tout. <b>Bons prêts !</b>" },
   );
   return liste;
@@ -1168,7 +1422,7 @@ function ouvrirGuide(obligatoire = false) {
   guideObligatoire = obligatoire;
   $("guide-fermer").hidden = obligatoire; // la première fois, pas de « Passer »
   vueAvantGuide = vueDemandee();
-  $("form-mdp").hidden = true;
+  $("panneau-securite").hidden = true;
   etapes = etapesDuGuide();
   etape = 0;
   $("guide").hidden = false;

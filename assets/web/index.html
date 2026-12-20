@@ -37,31 +37,70 @@
     <div class="topbar-droite">
       <span id="qui" class="status"></span>
       <button type="button" class="status" id="bouton-guide">Guide</button>
-      <button type="button" class="status" id="bouton-mdp">Mot de passe</button>
+      <button type="button" class="status" id="bouton-mdp">Sécurité</button>
       <button type="button" class="status" id="deconnexion">Déconnexion</button>
     </div>
   </header>
 
   <main>
-    <!-- ================= MOT DE PASSE ================= -->
-    <form id="form-mdp" class="card" novalidate hidden>
+    <!-- ================= SÉCURITÉ DU COMPTE ================= -->
+    <section id="panneau-securite" class="card securite" aria-labelledby="titre-securite" hidden>
       <div class="card-head">
-        <h2>Changer mon mot de passe</h2>
+        <h2 id="titre-securite">Sécurité de mon compte</h2>
         <button type="button" class="ghost" id="fermer-mdp">Fermer</button>
       </div>
-      <div class="fields">
-        <label class="field">
-          <span class="label">Mot de passe actuel</span>
-          <span class="input-wrap leger"><input name="actuel" type="password" autocomplete="current-password" required></span>
-        </label>
-        <label class="field">
-          <span class="label">Nouveau mot de passe <span class="small">(8 caractères minimum)</span></span>
-          <span class="input-wrap leger"><input name="nouveau" type="password" autocomplete="new-password" required></span>
-        </label>
+
+      <form id="form-mdp" novalidate>
+        <h3 class="sous-titre">Mot de passe</h3>
+        <div class="fields">
+          <label class="field">
+            <span class="label">Mot de passe actuel</span>
+            <span class="input-wrap leger"><input name="actuel" type="password" autocomplete="current-password" required></span>
+          </label>
+          <label class="field">
+            <span class="label">Nouveau mot de passe <span class="small">(8 caractères minimum)</span></span>
+            <span class="input-wrap leger"><input name="nouveau" type="password" autocomplete="new-password" required></span>
+          </label>
+        </div>
+        <button type="submit" class="btn primary">Changer le mot de passe</button>
+        <p class="message" id="message-mdp" role="status"></p>
+      </form>
+
+      <div class="bloc-securite">
+        <h3 class="sous-titre">Double authentification <span class="tag" id="etat-totp"></span></h3>
+        <p class="small">En plus du mot de passe, un code à 6 chiffres donné par une appli sur ton téléphone (Google Authenticator, Aegis, 2FAS…). Même avec ton mot de passe, personne ne peut entrer sans ton téléphone.</p>
+        <div id="totp-inactif">
+          <button type="button" class="btn primary" id="totp-preparer">Activer</button>
+          <div id="totp-etapes" hidden>
+            <p class="small">1. Dans l'appli, ajoute un compte avec cette clé (ou ouvre <a id="totp-lien" href="#">ce lien</a> depuis le téléphone) :</p>
+            <p class="cle-totp" id="totp-cle"></p>
+            <form id="form-totp-activer" class="ligne-saisie" novalidate>
+              <span class="input-wrap"><input name="code" inputmode="numeric" maxlength="7" autocomplete="one-time-code" placeholder="2. Code affiché par l'appli" aria-label="Code affiché par l'appli"></span>
+              <button type="submit" class="btn primary">Confirmer</button>
+            </form>
+          </div>
+        </div>
+        <form id="form-totp-retirer" class="fields" novalidate hidden>
+          <label class="field">
+            <span class="label">Mot de passe</span>
+            <span class="input-wrap leger"><input name="mot_de_passe" type="password" autocomplete="current-password"></span>
+          </label>
+          <label class="field">
+            <span class="label">Code de l'appli</span>
+            <span class="input-wrap leger"><input name="code" inputmode="numeric" maxlength="7" autocomplete="one-time-code"></span>
+          </label>
+          <button type="submit" class="ghost danger">Retirer la double authentification</button>
+        </form>
+        <p class="message" id="message-totp" role="status"></p>
       </div>
-      <button type="submit" class="btn primary">Changer le mot de passe</button>
-      <p class="message" id="message-mdp" role="status"></p>
-    </form>
+
+      <div class="bloc-securite">
+        <h3 class="sous-titre">Appareils connectés</h3>
+        <p class="small">Un téléphone perdu, un ordinateur partagé ? Déconnecte tous les appareils sauf celui-ci.</p>
+        <button type="button" class="ghost" id="fermer-sessions">Déconnecter mes autres appareils</button>
+        <p class="message" id="message-sessions" role="status"></p>
+      </div>
+    </section>
 
     <!-- ================= MENU ================= -->
     <section id="vue-menu" class="vue" role="tabpanel" hidden>
@@ -282,6 +321,12 @@
         <div id="liste" class="cards"></div>
         <p id="vide-historique" class="empty" hidden></p>
       </div>
+
+      <details class="card corbeille" id="corbeille" hidden>
+        <summary><h2>Corbeille <span class="compte-chip" id="compteur-corbeille">0</span></h2><span class="small">Prêts supprimés, gardés 30 jours</span></summary>
+        <p class="message" id="message-corbeille" role="status"></p>
+        <div id="liste-corbeille" class="cards"></div>
+      </details>
     </section>
 
     <!-- ================= ADMIN ================= -->
@@ -366,6 +411,21 @@
       <p class="message" id="message-clients" role="status"></p>
       <div id="liste-clients" class="cards"></div>
       <p id="vide-clients" class="empty" hidden></p>
+
+      <h2 class="titre-section">Journal des actions</h2>
+      <p class="small">Qui a fait quoi, et quand : connexions, prêts, comptes, badges (les 500 dernières actions).</p>
+      <div class="toolbar">
+        <span class="input-wrap search">
+          <input id="recherche-journal" type="search" placeholder="Rechercher (compte, pseudo, action)…" autocomplete="off" aria-label="Rechercher dans le journal">
+        </span>
+        <button type="button" class="ghost" id="actualiser-journal">Actualiser</button>
+      </div>
+      <div class="card table-defile journal">
+        <table class="tableau" id="tableau-journal">
+          <thead><tr><th>Quand</th><th>Qui</th><th>Action</th><th>Détail</th></tr></thead>
+          <tbody id="lignes-journal"></tbody>
+        </table>
+      </div>
     </section>
   </main>
 

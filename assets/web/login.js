@@ -22,7 +22,7 @@ async function envoyer(adresse, formulaire) {
   }).catch(() => null);
   if (!reponse) return { ok: false, erreur: "Serveur injoignable." };
   const donnees = await reponse.json().catch(() => ({}));
-  return { ok: reponse.ok, erreur: donnees.erreur || "Erreur du serveur." };
+  return { ok: reponse.ok, erreur: donnees.erreur || "Erreur du serveur.", codeRequis: Boolean(donnees.code_requis) };
 }
 
 connexion.addEventListener("submit", async (e) => {
@@ -35,9 +35,25 @@ connexion.addEventListener("submit", async (e) => {
     return;
   }
   message.textContent = resultat.erreur;
+  if (resultat.codeRequis) {
+    // Double authentification : le mot de passe est bon, on demande le code (le mot de passe est gardé).
+    document.getElementById("champ-code").hidden = false;
+    connexion.code.disabled = false;
+    connexion.code.value = "";
+    connexion.code.focus();
+    return;
+  }
   connexion.mot_de_passe.value = "";
   connexion.mot_de_passe.focus();
 });
+
+// Changer d'identifiant ou de mot de passe : le code n'est plus demandé tant que le serveur ne le redemande pas.
+for (const nom of ["identifiant", "mot_de_passe"]) {
+  connexion[nom].addEventListener("input", () => {
+    document.getElementById("champ-code").hidden = true;
+    connexion.code.disabled = true;
+  });
+}
 
 demande.addEventListener("submit", async (e) => {
   e.preventDefault();

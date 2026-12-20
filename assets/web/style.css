@@ -814,3 +814,52 @@ h2 { margin: 0; font-size: 11px; font-weight: 700; letter-spacing: 0.2em; text-t
 @media (max-width: 700px) {
   .fiche { gap: 6px 10px; padding: 10px 12px; }
 }
+
+/* ---------- Panneau « Sécurité » ---------- */
+.securite { margin-bottom: 20px; }
+.sous-titre { display: flex; align-items: center; gap: 8px; margin: 0 0 12px; font-size: 14px; font-weight: 700; color: var(--text); }
+.bloc-securite { margin-top: 22px; padding-top: 20px; border-top: 1px solid var(--border); }
+.bloc-securite .small { margin: 0 0 12px; }
+.bloc-securite .small a { color: var(--accent-soft); }
+.cle-totp { margin: 0 0 14px; padding: 12px 14px; border: 1px dashed var(--border); border-radius: 12px; background: var(--glass); font: 600 15px/1.5 ui-monospace, Consolas, monospace; letter-spacing: 0.08em; overflow-wrap: anywhere; user-select: all; -webkit-user-select: all; }
+.tag.tag-actif { color: #052e16; background: var(--ok); }
+.tag.tag-inactif { color: var(--muted); background: rgba(255, 255, 255, 0.08); }
+#form-totp-retirer { align-items: end; }
+#form-totp-retirer .ghost { grid-column: 1 / -1; }
+
+/* ---------- Modification d'un prêt, prêts modifiés ---------- */
+.modifie { margin: 0; color: var(--dim); font-size: 12px; font-style: italic; }
+.loan.edition { border-color: rgba(96, 165, 250, 0.45); }
+.form-edition { display: flex; flex-direction: column; gap: 4px; height: 100%; }
+.form-edition .loan-head { margin-bottom: 10px; }
+.form-edition .loan-who > span { white-space: normal; }
+.form-edition .fields { gap: 0 12px; }
+.form-edition .input-wrap input { font-size: 14px; padding: 10px 12px; }
+.form-edition .message:empty { display: none; }
+
+/* ---------- Corbeille ---------- */
+.corbeille { margin-top: 28px; padding: 18px 22px; }
+.corbeille summary { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; list-style: none; cursor: pointer; }
+.corbeille summary::-webkit-details-marker { display: none; }
+.corbeille summary::after { content: "▾"; margin-left: auto; color: var(--dim); transition: transform 0.2s; }
+.corbeille[open] summary::after { transform: rotate(180deg); }
+.corbeille summary:focus-visible { outline: 2px solid rgba(96, 165, 250, 0.7); outline-offset: 4px; border-radius: 8px; }
+.corbeille[open] #liste-corbeille { margin-top: 16px; }
+.loan.supprime > :not(.loan-actions) { opacity: 0.7; }
+.loan.supprime .small { margin: 0; }
+
+/* ---------- Journal des actions ---------- */
+.journal { padding: 8px 18px; }
+#tableau-journal td { vertical-align: top; text-align: left; font-size: 13px; }
+#tableau-journal th { text-align: left; }
+#tableau-journal td.detail-journal { white-space: normal; min-width: 220px; color: var(--muted); overflow-wrap: anywhere; }
+#tableau-journal tr.alerte-ligne td:nth-child(3) { color: var(--danger); }
+@media (max-width: 900px) {
+  /* Journal sur téléphone : une carte par action (date et compte, puis l'action, puis le détail). */
+  .journal { padding: 0; border: 0; background: none; box-shadow: none; backdrop-filter: none; -webkit-backdrop-filter: none; }
+  #tableau-journal tr { grid-template-columns: 1fr 1fr; gap: 4px 14px; padding: 12px 14px; }
+  #tableau-journal td:nth-child(3), #tableau-journal td:nth-child(4) { grid-column: 1 / -1; }
+  #tableau-journal td:nth-child(3) { font-weight: 700; }
+  #tableau-journal td.detail-journal { min-width: 0; }
+  #tableau-journal td:empty { display: none; }
+}
