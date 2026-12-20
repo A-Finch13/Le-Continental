@@ -5,6 +5,8 @@
 # 3. Si tout va bien, supprime l'ancienne version (/opt/le-continental.old) et les envois restés dans /tmp.
 # Options : --donnees <archive>  données du PC (copiées seulement si le serveur n'en a pas)
 #           --garder             garde l'ancienne version dans /opt/le-continental.old
+#           --secrets <fichier>  réglages Discord du PC (secrets.env), reportés dans le .env du service
+#                                puis effacés
 #           --sauvegarde <archive>  copie d'abord les données actuelles du serveur dans cette archive
 #                                (deploy.ps1 la rapatrie ensuite sur le PC)
 #           --reinitialiser      efface les données du serveur (comptes, prêts, réglages) avant
@@ -15,7 +17,7 @@ APP=/opt/le-continental
 SUDO=""; [ "$(id -u)" = 0 ] || SUDO="sudo"
 command -v systemctl >/dev/null || { echo "systemd introuvable sur ce serveur."; exit 1; }
 
-DONNEES=""; CLEAN=1; REINIT=0; SAUVEGARDE=""
+DONNEES=""; CLEAN=1; REINIT=0; SAUVEGARDE=""; SECRETS=""
 while [ $# -gt 0 ]; do
   case "$1" in
     --donnees) DONNEES="$2"; shift 2 ;;
@@ -23,6 +25,7 @@ while [ $# -gt 0 ]; do
     --clean) CLEAN=1; shift ;;
     --reinitialiser) REINIT=1; shift ;;
     --sauvegarde) SAUVEGARDE="$2"; shift 2 ;;
+    --secrets) SECRETS="$2"; shift 2 ;;
     *) echo "Option inconnue : $1"; exit 1 ;;
   esac
 done
@@ -60,7 +63,8 @@ if [ "$SRC" != "$APP" ]; then
   echo "Dossier de l'app : $APP"
 fi
 
-$SUDO env LC_DONNEES_INITIALES="$DONNEES" sh "$APP/deploy/install.sh"
+$SUDO env LC_DONNEES_INITIALES="$DONNEES" LC_SECRETS="$SECRETS" sh "$APP/deploy/install.sh"
+[ -z "$SECRETS" ] || rm -f "$SECRETS"
 [ -z "$DONNEES" ] || $SUDO rm -f "$DONNEES"
 
 BIND=$($SUDO sh -c '. /etc/le-continental/le-continental.env 2>/dev/null; echo "${LC_BIND:-127.0.0.1:8791}"')

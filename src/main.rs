@@ -15,6 +15,7 @@
 //!                    dans X-Forwarded-For et le cookie est marqué Secure en HTTPS
 //!     LC_NO_BROWSER  1 = ne pas ouvrir le navigateur au démarrage
 //!     LC_BP_*        synchro automatique depuis Black-Pearl (voir synchro.rs)
+//!     LC_DISCORD_*   sondages et rappels Discord (voir discord.rs ; LC_DISCORD_CLIENTS : salon des rappels aux clients)
 
 mod clients;
 mod comptes;
@@ -23,6 +24,7 @@ mod journal;
 mod outils;
 mod pret;
 mod prets;
+mod rappels;
 mod reglages;
 mod serveur;
 mod synchro;
@@ -127,11 +129,12 @@ fn main() {
 
     let mut discord = None;
     if !var("LC_DISCORD_WEBHOOK").is_empty() {
-        match discord::Discord::nouveau(&var("LC_DISCORD_WEBHOOK"), var("LC_DISCORD_VOTANTS").parse().unwrap_or(4), fichiers.0.clone(), dossier.join("badges.json"), dossier.join("annonces.json")) {
+        match discord::Discord::nouveau(&var("LC_DISCORD_WEBHOOK"), var("LC_DISCORD_VOTANTS").parse().unwrap_or(4), fichiers.0.clone(), dossier.join("badges.json"), dossier.join("annonces.json"))
+            .and_then(|d| d.avec_salon_clients(&var("LC_DISCORD_CLIENTS"), var("LC_RAPPELS_CLIENTS_HEURE").parse().unwrap_or(10))) {
             Ok(d) => {
                 let d: &'static discord::Discord = Box::leak(Box::new(d));
                 d.demarrer();
-                println!("Discord : sondage pour chaque client qui passe en validation.");
+                println!("Discord : sondage pour chaque client qui passe en validation, rappels des échéances.");
                 discord = Some(d);
             }
             Err(e) => println!("Discord désactivé : {e}"),

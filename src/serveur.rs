@@ -289,10 +289,18 @@ fn get(ctx: &Contexte) -> Rep {
         "/api/clients" => executer(200, clients::lister(&ctx.cfg.prets, &ctx.cfg.badges, &c).map(|mut v| {
             if comptes::role(&c) == "admin" {
                 v["discord"] = ctx.cfg.discord.map_or(json!({"actif": false}), Discord::etat);
+            } else if comptes::VOIT_TOUT.contains(&comptes::role(&c)) {
+                // Banquiers : seulement de quoi savoir si la relance des clients est possible.
+                let rappels = ctx.cfg.discord.map(Discord::etat).map(|e| e["rappels_clients"].clone()).unwrap_or(json!(false));
+                v["discord"] = json!({"rappels_clients": rappels});
             }
             v
         })),
-        "/api/reglages" => json_rep(200, &Value::Object(reglages::charger(&ctx.cfg.reglages, chaine_de(&c, "id"))), None),
+        "/api/reglages" => {
+            let mut r = reglages::charger(&ctx.cfg.reglages, chaine_de(&c, "id"));
+            r.insert("discord_actif".into(), json!(ctx.cfg.discord.is_some())); // rappels possibles ?
+            json_rep(200, &Value::Object(r), None)
+        }
         "/api/synchro" => json_rep(200, &etat_synchro(ctx.cfg, &c), None),
         "/api/corbeille" => executer(200, prets::lister_corbeille(&ctx.cfg.prets, &c)),
         "/api/journal" => {
@@ -408,6 +416,17 @@ fn post(ctx: &Contexte, corps: Option<Vec<u8>>) -> Rep {
             return executer(201, r);
         }
         "/api/reglages" => return executer(200, reglages::sauver(&cfg.reglages, &id_compte, &donnees)),
+        "/api/reglages/rappels" => {
+            let r = reglages::sauver_rappels(&cfg.reglages, &id_compte, &donnees);
+            if let Ok(v) = &r {
+                ctx.noter(Some(&c), "rappels.reglages", json!({"actifs": v["rappels"], "mention": v["discord_id"] != "", "heure": v["rappel_heure"]}));
+            }
+            return executer(200, r);
+        }
+        "/api/rappels/essai" => {
+            let Some(d) = cfg.discord else { return erreur(400, "Discord n'est pas réglé sur le serveur : pas de rappels.") };
+            return executer(200, d.essai_rappel(&c));
+        }
         "/api/synchro" => {
             if !admin {
                 return erreur(403, "Réservé à l'admin.");
@@ -443,6 +462,27 @@ fn post(ctx: &Contexte, corps: Option<Vec<u8>>) -> Rep {
             let r = d.sondage_manuel(&donnees);
             if let Ok(v) = &r {
                 ctx.noter(Some(&c), "client.sondage", v.clone());
+            }
+            return executer(200, r);
+        }
+        "/api/clients/discord" => {
+            if !comptes::VOIT_TOUT.contains(&comptes::role(&c)) {
+                return erreur(403, "Réservé à l'admin et aux banquiers.");
+            }
+            let r = clients::definir_discord(&cfg.badges, &donnees, &c);
+            if let Ok(v) = &r {
+                ctx.noter(Some(&c), "client.discord", json!({"pseudo": v["pseudo"], "lie": v["discord_id"] != ""}));
+            }
+            return executer(200, r);
+        }
+        "/api/clients/relance" => {
+            if !comptes::VOIT_TOUT.contains(&comptes::role(&c)) {
+                return erreur(403, "Réservé à l'admin et aux banquiers.");
+            }
+            let Some(d) = cfg.discord else { return erreur(400, "Discord n'est pas réglé sur le serveur.") };
+            let r = d.relancer_client(&donnees);
+            if let Ok(v) = &r {
+                ctx.noter(Some(&c), "client.relance", v.clone());
             }
             return executer(200, r);
         }

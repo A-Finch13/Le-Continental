@@ -863,3 +863,29 @@ h2 { margin: 0; font-size: 11px; font-weight: 700; letter-spacing: 0.2em; text-t
   #tableau-journal td.detail-journal { min-width: 0; }
   #tableau-journal td:empty { display: none; }
 }
+
+/* ---------- Rappels Discord ---------- */
+.rappels { margin-top: 20px; }
+.interrupteur { display: flex; align-items: center; gap: 10px; margin: 0 0 12px; cursor: pointer; font-size: 14px; }
+.interrupteur input { width: 18px; height: 18px; margin: 0; accent-color: var(--accent); flex: none; }
+.choix-rappels { margin: 0 0 12px; padding: 0; border: 0; }
+.choix-rappels .interrupteur { margin-bottom: 8px; }
+#form-rappels.coupe .rappels-row, #form-rappels.coupe .choix-rappels { opacity: 0.45; }
+.aide-discord { margin: 0 0 16px; }
+.aide-discord summary { cursor: pointer; color: var(--accent-soft); font-size: 13px; }
+.aide-discord p { margin: 8px 0 0; }
+.actions-rappels { display: flex; flex-wrap: wrap; gap: 10px; }
+.actions-rappels .btn { width: auto; flex: 1 1 200px; }
+.actions-rappels .ghost { flex: 1 1 160px; }
+.rappels-row { display: grid; grid-template-columns: 2fr 1fr; gap: 14px; margin-bottom: 4px; }
+@media (max-width: 700px) { .rappels-row { grid-template-columns: 1fr; gap: 0; } }
+
+/* ---------- Discord du client (cartes des prêts, fiches clients) ---------- */
+.discord-client { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; padding: 8px 12px; border: 1px dashed var(--border); border-radius: 12px; font-size: 12.5px; color: var(--dim); }
+.discord-etat.lie { color: var(--muted); }
+.discord-etat code { color: var(--violet); font-size: 12px; }
+.lien { padding: 0; border: 0; background: none; color: var(--accent-soft); font: inherit; font-weight: 600; cursor: pointer; }
+.lien:hover { text-decoration: underline; }
+.lien:focus-visible { outline: 2px solid rgba(96, 165, 250, 0.7); outline-offset: 2px; border-radius: 4px; }
+.discord-client .ghost.petit { margin-left: auto; padding: 5px 10px; font-size: 12px; }
+.discord-client .form-discord-client { margin-top: 4px; }

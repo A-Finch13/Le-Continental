@@ -58,6 +58,22 @@ if [ -f "$BPENV" ]; then
 else
   echo "Black-Pearl n'est pas installé sur ce serveur : pas de synchro."
 fi
+# Réglages Discord envoyés depuis le PC (fichier secrets.env, jamais sur GitHub) : chaque clé
+# LC_DISCORD_* ou LC_RAPPELS_* présente remplace la ligne du serveur ; les autres lignes sont gardées.
+SECRETS="${LC_SECRETS:-}"
+if [ -n "$SECRETS" ] && [ -f "$SECRETS" ]; then
+  MOTIF='^(LC_DISCORD_[A-Z_]+|LC_RAPPELS_[A-Z_]+)='
+  tr -d '\r' < "$SECRETS" | grep -E "$MOTIF" > "$ENVF.secrets" || true
+  for CLE in $(cut -d= -f1 "$ENVF.secrets"); do
+    grep -v "^$CLE=" "$ENVF.tmp" > "$ENVF.tmp2" || true
+    mv "$ENVF.tmp2" "$ENVF.tmp"
+  done
+  if [ -s "$ENVF.secrets" ]; then
+    cat "$ENVF.secrets" >> "$ENVF.tmp"
+    echo "Réglages Discord du PC appliqués : $(cut -d= -f1 "$ENVF.secrets" | tr '\n' ' ')"
+  fi
+  rm -f "$ENVF.secrets" "$SECRETS"
+fi
 mv "$ENVF.tmp" "$ENVF"
 chmod 600 "$ENVF"  # contient le mot de passe de Black-Pearl : lisible par root seulement
 umask "$ANCIEN_UMASK"

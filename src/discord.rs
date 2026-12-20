@@ -11,6 +11,13 @@
 //! Au premier démarrage (fichier absent), les clients déjà en validation sont notés sans sondage :
 //! l'admin peut envoyer leur sondage à la main (Admin › Badges des clients).
 //!
+//! Rappels des échéances (voir rappels.rs), vérifiés chaque minute :
+//! - les comptes qui les ont activés reçoivent leur récap du jour, une fois leur heure passée, dans
+//!   le salon des sondages (banquiers et prêteurs) ;
+//! - si LC_DISCORD_CLIENTS est réglé (webhook d'un salon que voient les clients), chaque client dont
+//!   l'identifiant Discord est connu reçoit son propre message, à partir de LC_RAPPELS_CLIENTS_HEURE
+//!   (10 h par défaut).
+//!
 //! Discord demande HTTPS : l'envoi passe par curl (présent sur le serveur). L'adresse du webhook
 //! lui est donnée par l'entrée standard, jamais en argument (elle serait visible par `ps`).
 
@@ -23,8 +30,12 @@ use std::time::Duration;
 
 use serde_json::{json, Value};
 
+use chrono::{Local, Timelike};
+
 use crate::clients::{self, EnValidation};
-use crate::outils::{self, saisie, Erreur, Objet};
+use crate::comptes;
+use crate::outils::{self, chaine_de, nombre_de, saisie, vrai, Erreur, Objet};
+use crate::{prets, rappels, reglages};
 
 const INTERVALLE: Duration = Duration::from_secs(60);
 
@@ -33,12 +44,15 @@ pub const ROLES: [&str; 1] = ["1580998315875770548"];
 
 pub struct Discord {
     webhook: String,
+    webhook_clients: Option<String>,
+    heure_clients: u32,
     votants: u64,
     prets: PathBuf,
     badges: PathBuf,
     annonces: PathBuf,
     verrou: Mutex<()>,
     erreur: Mutex<Option<String>>,
+    erreur_rappels: Mutex<Option<String>>,
 }
 
 pub fn question(pseudo: &str, niveau: &str) -> String {
@@ -46,18 +60,7 @@ pub fn question(pseudo: &str, niveau: &str) -> String {
     format!("{pseudo} respecte les conditions de passage en tant que {nom}, validez-vous son passage en tant que {nom} ?")
 }
 
-/// 215000 -> « 215 000 ».
-fn milliers(n: i64) -> String {
-    let chiffres = n.abs().to_string();
-    let mut groupes: Vec<&str> = Vec::new();
-    let mut fin = chiffres.len();
-    while fin > 3 {
-        groupes.insert(0, &chiffres[fin - 3..fin]);
-        fin -= 3;
-    }
-    groupes.insert(0, &chiffres[..fin]);
-    format!("{}{}", if n < 0 { "-" } else { "" }, groupes.join(" "))
-}
+use crate::rappels::milliers;
 
 /// Texte au-dessus du sondage : le nombre de prêts et la somme totale empruntée.
 pub fn details(pseudo: &str, prets: usize, emprunte: i64) -> String {
@@ -118,24 +121,38 @@ fn chaine_curl(s: &str) -> String {
     format!("\"{}\"", s.replace('\\', "\\\\").replace('"', "\\\""))
 }
 
+fn webhook_valide(webhook: &str) -> Option<String> {
+    let webhook = webhook.trim().trim_end_matches('/');
+    let valide = ["https://discord.com/api/webhooks/", "https://discordapp.com/api/webhooks/"]
+        .iter()
+        .any(|debut| webhook.starts_with(debut));
+    (valide && !webhook.contains(['"', '\\', '\n', '?'])).then(|| webhook.to_string())
+}
+
 impl Discord {
     pub fn nouveau(webhook: &str, votants: u64, prets: PathBuf, badges: PathBuf, annonces: PathBuf) -> Result<Discord, String> {
-        let webhook = webhook.trim().trim_end_matches('/');
-        let valide = ["https://discord.com/api/webhooks/", "https://discordapp.com/api/webhooks/"]
-            .iter()
-            .any(|debut| webhook.starts_with(debut));
-        if !valide || webhook.contains(['"', '\\', '\n', '?']) {
-            return Err("LC_DISCORD_WEBHOOK n'est pas une adresse de webhook Discord".into());
-        }
+        let webhook = webhook_valide(webhook).ok_or("LC_DISCORD_WEBHOOK n'est pas une adresse de webhook Discord")?;
         Ok(Discord {
-            webhook: webhook.to_string(),
+            webhook,
+            webhook_clients: None,
+            heure_clients: 10,
             votants: votants.max(1),
             prets,
             badges,
             annonces,
             verrou: Mutex::new(()),
             erreur: Mutex::new(None),
+            erreur_rappels: Mutex::new(None),
         })
+    }
+
+    /// Salon des rappels aux clients (LC_DISCORD_CLIENTS) et heure d'envoi ; vide = pas de rappels aux clients.
+    pub fn avec_salon_clients(mut self, webhook: &str, heure: u32) -> Result<Discord, String> {
+        if !webhook.trim().is_empty() {
+            self.webhook_clients = Some(webhook_valide(webhook).ok_or("LC_DISCORD_CLIENTS n'est pas une adresse de webhook Discord")?);
+        }
+        self.heure_clients = heure.min(23);
+        Ok(self)
     }
 
     pub fn demarrer(&'static self) {
@@ -145,13 +162,22 @@ impl Discord {
                 eprintln!("Discord : {e}");
             }
             *self.erreur.lock().unwrap() = resultat.err();
+            let rappels = self.envoyer_rappels();
+            if let Err(e) = &rappels {
+                eprintln!("Discord (rappels) : {e}");
+            }
+            *self.erreur_rappels.lock().unwrap() = rappels.err();
             thread::sleep(INTERVALLE);
         });
     }
 
     /// État montré à l'admin.
     pub fn etat(&self) -> Value {
-        json!({"actif": true, "votants": self.votants, "erreur": *self.erreur.lock().unwrap()})
+        let erreur = self.erreur.lock().unwrap().clone().or_else(|| {
+            self.erreur_rappels.lock().unwrap().as_ref().map(|e| format!("rappels : {e}"))
+        });
+        json!({"actif": true, "votants": self.votants, "erreur": erreur,
+               "rappels_clients": self.webhook_clients.is_some(), "heure_clients": self.heure_clients})
     }
 
     fn charger_annonces(&self) -> Result<Objet, String> {
@@ -293,6 +319,158 @@ impl Discord {
             chaine_curl(&format!("{}?wait=true", self.webhook)),
             chaine_curl(&corps.to_string()),
         ))
+    }
+
+    /// Envoie un message dans ce salon, sans la mention des rôles des sondages.
+    fn poster_vers(&self, webhook: &str, corps: &Value) -> Result<Value, String> {
+        self.curl(format!(
+            "url = {}\nheader = \"Content-Type: application/json\"\ndata-binary = {}\n",
+            chaine_curl(&format!("{webhook}?wait=true")),
+            chaine_curl(&corps.to_string()),
+        ))
+    }
+
+    /// Récap d'un banquier ou prêteur : dans le salon des sondages (les clients ne le voient pas).
+    fn poster_rappel(&self, corps: &Value) -> Result<Value, String> {
+        self.poster_vers(&self.webhook, corps)
+    }
+
+    /// Prêts pas remboursés de ce client, chacun avec son prêteur (mention s'il a donné son
+    /// identifiant Discord dans ses réglages, sinon son nom) ; et les identifiants des prêteurs.
+    fn prets_du_client(&self, tous: &[Objet], cle_client: &str, jour: chrono::NaiveDate) -> (Vec<(Objet, String)>, Vec<String>) {
+        let mut ids = Vec::new();
+        let mut liste = Vec::new();
+        for p in tous.iter().filter(|p| clients::cle(chaine_de(p, "pseudo")) == cle_client) {
+            let e = prets::etat(p, jour);
+            if chaine_de(&e, "statut") == "rembourse" {
+                continue;
+            }
+            let discord_id = chaine_de(&reglages::charger(&self.chemin("reglages.json"), chaine_de(p, "auteur")), "discord_id").to_string();
+            liste.push((e, rappels::qui(chaine_de(p, "auteur_nom"), &discord_id)));
+            ids.push(discord_id);
+        }
+        (liste, ids)
+    }
+
+    /// Message de chaque client dont l'identifiant Discord est connu, une fois par jour.
+    fn rappels_clients(&self, tous: &[Objet], envoyes: &mut Objet, jour: chrono::NaiveDate, heure: u32) -> Result<(), String> {
+        let Some(webhook) = &self.webhook_clients else { return Ok(()) };
+        if heure < self.heure_clients {
+            return Ok(());
+        }
+        let jour_iso = jour.format("%Y-%m-%d").to_string();
+        let carnet = clients::contacts(&self.badges).map_err(|e| format!("{e:?}"))?;
+        let mut erreurs: Vec<String> = Vec::new();
+        for (cle_client, contact) in &carnet {
+            let client_id = chaine_de(contact.as_object().unwrap_or(&Objet::new()), "discord_id").to_string();
+            let marque = format!("client:{cle_client}");
+            if client_id.is_empty() || envoyes.get(&marque).and_then(Value::as_str) == Some(jour_iso.as_str()) {
+                continue;
+            }
+            let (prets, preteurs) = self.prets_du_client(tous, cle_client, jour);
+            let lignes = rappels::lignes_client(&prets, false);
+            if lignes.is_empty() {
+                continue;
+            }
+            if let Err(e) = self.poster_vers(webhook, &rappels::message_client(&client_id, &preteurs, &lignes, false)) {
+                erreurs.push(format!("rappel du client {cle_client} refusé : {e}"));
+                continue;
+            }
+            envoyes.insert(marque, json!(jour_iso));
+            outils::ecrire_json(&self.chemin("rappels.json"), &Value::Object(envoyes.clone()), false).map_err(|e| format!("{e:?}"))?;
+            crate::journal::noter(&self.chemin("journal.jsonl"), None, "", "rappel.client",
+                json!({"pseudo": contact["pseudo"], "lignes": lignes.len()}));
+        }
+        if erreurs.is_empty() { Ok(()) } else { Err(erreurs.join(" ; ")) }
+    }
+
+    /// Bouton « Relancer sur Discord » (admin, banquiers) : tous les prêts pas encore remboursés du
+    /// client, tout de suite, dans le salon des clients.
+    pub fn relancer_client(&self, d: &Objet) -> Result<Value, Erreur> {
+        let Some(webhook) = &self.webhook_clients else {
+            return saisie("Le salon des clients n'est pas réglé sur le serveur (LC_DISCORD_CLIENTS).");
+        };
+        let pseudo = outils::texte(d.get("pseudo"));
+        let cle_client = clients::cle(&pseudo);
+        let client_id = clients::discord_de(&clients::contacts(&self.badges)?, &cle_client);
+        if client_id.is_empty() {
+            return saisie("Enregistre d'abord l'identifiant Discord de ce client.");
+        }
+        let tous = prets::tous(&self.prets)?;
+        let (prets, preteurs) = self.prets_du_client(&tous, &cle_client, Local::now().date_naive());
+        let lignes = rappels::lignes_client(&prets, true);
+        if lignes.is_empty() {
+            return saisie("Ce client n'a aucun prêt en cours.");
+        }
+        self.poster_vers(webhook, &rappels::message_client(&client_id, &preteurs, &lignes, true))
+            .map_err(|e| Erreur::Saisie(format!("Discord refuse l'envoi : {e}")))?;
+        Ok(json!({"pseudo": pseudo, "lignes": lignes.len()}))
+    }
+
+    fn chemin(&self, nom: &str) -> PathBuf {
+        self.prets.with_file_name(nom)
+    }
+
+    /// États des prêts enregistrés par ce compte.
+    fn prets_de(&self, tous: &[Objet], id_compte: &str, jour: chrono::NaiveDate) -> Vec<Objet> {
+        tous.iter().filter(|p| chaine_de(p, "auteur") == id_compte).map(|p| prets::etat(p, jour)).collect()
+    }
+
+    /// Chaque minute : envoie le rappel du jour de chaque compte qui l'a activé, une fois son heure passée.
+    fn envoyer_rappels(&self) -> Result<(), String> {
+        let maintenant = Local::now();
+        let (jour, heure) = (maintenant.date_naive(), maintenant.hour() as f64);
+        let heure_entiere = maintenant.hour();
+        let jour_iso = jour.format("%Y-%m-%d").to_string();
+        let fichier = self.chemin("rappels.json");
+        let mut envoyes = match outils::lire_json(&fichier) {
+            Ok(Some(Value::Object(o))) => o,
+            _ => Objet::new(),
+        };
+        let tous = prets::tous(&self.prets).map_err(|e| format!("{e:?}"))?;
+        let mut erreurs: Vec<String> = Vec::new();
+        let liste = comptes::charger(&self.chemin("comptes.json")).map_err(|e| format!("{e:?}"))?;
+        for c in liste.iter().filter(|c| c.get("actif").and_then(Value::as_bool).unwrap_or(false) && !comptes::en_attente(c)) {
+            let id = chaine_de(c, "id");
+            let r = reglages::charger(&self.chemin("reglages.json"), id);
+            if !vrai(r.get("rappels")) || heure < nombre_de(&r, "rappel_heure", 10.0)
+                || envoyes.get(id).and_then(Value::as_str) == Some(jour_iso.as_str()) {
+                continue;
+            }
+            let lignes = rappels::lignes(&self.prets_de(&tous, id, jour), &r);
+            if lignes.is_empty() {
+                continue; // rien aujourd'hui (un prêt ajouté plus tard dans la journée sera rappelé)
+            }
+            // Un envoi refusé n'empêche pas les autres (il sera retenté dans une minute).
+            if let Err(e) = self.poster_rappel(&rappels::message(chaine_de(c, "identifiant"), &r, &lignes, jour, false)) {
+                erreurs.push(format!("rappel de {} refusé : {e}", chaine_de(c, "identifiant")));
+                continue;
+            }
+            envoyes.insert(id.to_string(), json!(jour_iso));
+            outils::ecrire_json(&fichier, &Value::Object(envoyes.clone()), false).map_err(|e| format!("{e:?}"))?;
+            crate::journal::noter(&self.chemin("journal.jsonl"), Some(c), "", "rappel.envoye", json!({"lignes": lignes.len()}));
+        }
+        if let Err(e) = self.rappels_clients(&tous, &mut envoyes, jour, heure_entiere) {
+            erreurs.push(e);
+        }
+        if erreurs.is_empty() { Ok(()) } else { Err(erreurs.join(" ; ")) }
+    }
+
+    /// Bouton « M'envoyer un essai » : le rappel du jour de ce compte, tout de suite, marqué « Essai »
+    /// (même si les rappels sont coupés ou déjà envoyés aujourd'hui).
+    pub fn essai_rappel(&self, compte: &Objet) -> Result<Value, Erreur> {
+        let jour = Local::now().date_naive();
+        let id = chaine_de(compte, "id");
+        let r = reglages::charger(&self.chemin("reglages.json"), id);
+        let tous = prets::tous(&self.prets)?;
+        let mut lignes = rappels::lignes(&self.prets_de(&tous, id, jour), &r);
+        let vide = lignes.is_empty();
+        if vide {
+            lignes.push("Aucun prêt à rappeler aujourd'hui avec tes réglages : ce message vérifie seulement que tu es bien mentionné.".into());
+        }
+        self.poster_rappel(&rappels::message(chaine_de(compte, "identifiant"), &r, &lignes, jour, true))
+            .map_err(|e| Erreur::Saisie(format!("Discord refuse l'envoi : {e}")))?;
+        Ok(json!({"ok": true, "vide": vide, "mention": !chaine_de(&r, "discord_id").is_empty()}))
     }
 
     fn envoyer(&self, client: &EnValidation) -> Result<Value, String> {

@@ -259,6 +259,49 @@
         </form>
         <p class="message" id="message-reglages" role="status"></p>
       </section>
+
+      <section class="card rappels" id="carte-rappels" aria-labelledby="titre-rappels">
+        <div class="card-head">
+          <div>
+            <h2 id="titre-rappels">Rappels Discord</h2>
+            <p class="small">Un message par jour dans le salon Discord quand un de <b>tes</b> prêts arrive à échéance ou est en retard. Propre à ton compte.</p>
+          </div>
+        </div>
+        <p class="message" id="rappels-indisponibles" hidden>Discord n'est pas encore réglé sur le serveur : les rappels ne partiront pas.</p>
+        <form id="form-rappels" novalidate>
+          <label class="interrupteur">
+            <input type="checkbox" name="rappels">
+            <span>Recevoir mes rappels</span>
+          </label>
+          <div class="rappels-row">
+            <label class="field">
+              <span class="label">Mon identifiant Discord <span class="small">(pour être mentionné)</span></span>
+              <span class="input-wrap leger"><input name="discord_id" inputmode="numeric" placeholder="ex. 123456789012345678" autocomplete="off"></span>
+            </label>
+            <label class="field">
+              <span class="label">Heure d'envoi</span>
+              <span class="input-wrap">
+                <select name="rappel_heure" aria-label="Heure d'envoi"></select>
+              </span>
+            </label>
+          </div>
+          <fieldset class="choix-rappels">
+            <legend class="label">Me rappeler</legend>
+            <label class="interrupteur"><input type="checkbox" name="rappel_veille"><span>la veille de l'échéance</span></label>
+            <label class="interrupteur"><input type="checkbox" name="rappel_jour"><span>le jour de l'échéance</span></label>
+            <label class="interrupteur"><input type="checkbox" name="rappel_retard"><span>les retards <span class="small">(à J+1, J+3, J+7, puis chaque semaine)</span></span></label>
+          </fieldset>
+          <details class="aide-discord">
+            <summary>Où trouver mon identifiant Discord ?</summary>
+            <p class="small">Dans Discord : <b>Paramètres › Avancés</b>, active le <b>Mode développeur</b>. Puis clic droit (ou appui long sur téléphone) sur ton nom › <b>Copier l'identifiant de l'utilisateur</b>. C'est un nombre de 17 à 20 chiffres. Sans lui, le message porte ton nom sur le site mais ne te notifie pas.</p>
+          </details>
+          <div class="actions-rappels">
+            <button type="submit" class="btn primary">Enregistrer</button>
+            <button type="button" class="ghost" id="essai-rappel">M'envoyer un essai</button>
+          </div>
+        </form>
+        <p class="message" id="message-rappels" role="status"></p>
+      </section>
     </section>
 
     <!-- ================= HISTORIQUE ================= -->

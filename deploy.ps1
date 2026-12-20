@@ -21,7 +21,10 @@
      Si tout va bien, l'ancienne version et les envois sont supprimés du serveur (sauf -GarderAncienne).
   4. Lance la machine Tailscale « le-continental » (un deuxième tailscaled, à part de celui du serveur) et,
      après confirmation, l'ouvre à Internet avec Funnel : https://le-continental.<tailnet>.ts.net/
-  5. Rapatrie une copie des données du serveur (prises avant la mise à jour) dans sauvegardes-serveur\
+  5. Si secrets.env existe à côté de ce script (jamais sur GitHub), ses lignes LC_DISCORD_* et
+     LC_RAPPELS_* (webhooks Discord…) sont envoyées dans un dossier privé du serveur et reportées
+     dans /etc/le-continental/le-continental.env ; le fichier est ensuite effacé du serveur.
+  6. Rapatrie une copie des données du serveur (prises avant la mise à jour) dans sauvegardes-serveur\
      sur ce PC (les 20 dernières sont gardées). Elle contient les comptes (mots de passe hachés,
      clés de double authentification) : ce dossier ne doit jamais être partagé ni versionné.
   Le mot de passe sudo est demandé dans ce terminal. Au premier déploiement : identifiant et mot de passe
@@ -102,6 +105,16 @@ Write-Host '-> Installation (mot de passe sudo demandé)' -ForegroundColor Cyan
 $sauvegardeServeur = "/tmp/lc-sauvegarde-$stamp.tgz"
 $remote = "mkdir -p /tmp/$name && tar -xzf /tmp/$name.tgz -C /tmp/$name && rm -f /tmp/$name.tgz && sh /tmp/$name/deploy/upgrade.sh --sauvegarde $sauvegardeServeur"
 if ($avecDonnees) { $remote += " --donnees /tmp/$name-data.tgz" }
+
+# Réglages secrets (webhooks Discord) : dans un dossier du serveur lisible par toi seul.
+$secrets = Join-Path $PSScriptRoot 'secrets.env'
+if (Test-Path $secrets) {
+  Write-Host '-> Envoi des réglages Discord (secrets.env)' -ForegroundColor Cyan
+  Run 'ssh' @('-p', "$Port", $Target, 'umask 077; mkdir -p ~/.le-continental-secrets; chmod 700 ~/.le-continental-secrets')
+  & scp -q -P "$Port" $secrets "${Target}:.le-continental-secrets/secrets.env"
+  if ($LASTEXITCODE -ne 0) { Run 'scp' @('-O', '-q', '-P', "$Port", $secrets, "${Target}:.le-continental-secrets/secrets.env") }
+  $remote += ' --secrets ~/.le-continental-secrets/secrets.env'
+}
 if ($GarderAncienne) { $remote += ' --garder' }
 if ($Reinitialiser) { $remote += ' --reinitialiser' }
 & ssh -t -p "$Port" $Target $remote

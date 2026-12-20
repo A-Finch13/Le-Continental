@@ -357,9 +357,70 @@ $("form-reglages").addEventListener("submit", async (e) => {
 async function chargerReglages() {
   reglages = await api("GET", "/api/reglages");
   remplirFormReglages();
+  remplirFormRappels();
   appliquerReglages();
   majApercu();
 }
+
+// ---------- Rappels Discord des échéances (réglés par chaque compte) ----------
+
+const formRappels = $("form-rappels");
+formRappels.rappel_heure.innerHTML = Array.from({ length: 24 }, (_, h) => `<option value="${h}">${h} h</option>`).join("");
+
+function remplirFormRappels() {
+  formRappels.rappels.checked = Boolean(reglages.rappels);
+  formRappels.discord_id.value = reglages.discord_id || "";
+  formRappels.rappel_heure.value = String(reglages.rappel_heure ?? 10);
+  for (const cle of ["rappel_veille", "rappel_jour", "rappel_retard"]) formRappels[cle].checked = reglages[cle] !== false;
+  $("rappels-indisponibles").hidden = reglages.discord_actif !== false;
+  $("essai-rappel").hidden = reglages.discord_actif === false;
+  majChoixRappels();
+}
+
+// Les choix ne servent que si les rappels sont activés.
+function majChoixRappels() {
+  formRappels.classList.toggle("coupe", !formRappels.rappels.checked);
+}
+formRappels.rappels.addEventListener("change", majChoixRappels);
+
+const valeursRappels = () => {
+  const d = Object.fromEntries(new FormData(formRappels));
+  for (const cle of ["rappels", "rappel_veille", "rappel_jour", "rappel_retard"]) d[cle] = formRappels[cle].checked;
+  return d;
+};
+
+formRappels.addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const bouton = formRappels.querySelector("[type=submit]");
+  bouton.disabled = true;
+  try {
+    reglages = await api("POST", "/api/reglages/rappels", valeursRappels());
+    remplirFormRappels();
+    afficherMessage($("message-rappels"), reglages.rappels
+      ? `Rappels activés : chaque jour vers ${reglages.rappel_heure} h, s'il y a un prêt à rappeler${reglages.discord_id ? "" : " (sans mention : ajoute ton identifiant Discord pour être notifié)"}.`
+      : "Rappels désactivés.", "ok");
+  } catch (err) {
+    afficherMessage($("message-rappels"), err.message, "erreur");
+  } finally {
+    bouton.disabled = false;
+  }
+});
+
+$("essai-rappel").addEventListener("click", async () => {
+  const bouton = $("essai-rappel");
+  bouton.disabled = true;
+  try {
+    // Les réglages affichés sont enregistrés d'abord : l'essai utilise ce qui est à l'écran.
+    reglages = await api("POST", "/api/reglages/rappels", valeursRappels());
+    const r = await api("POST", "/api/rappels/essai", {});
+    afficherMessage($("message-rappels"),
+      `Essai envoyé dans le salon Discord${r.mention ? ", avec ta mention" : " (sans mention : pas d'identifiant Discord)"}${r.vide ? ". Aucun prêt à rappeler aujourd'hui." : "."}`, "ok");
+  } catch (err) {
+    afficherMessage($("message-rappels"), err.message, "erreur");
+  } finally {
+    bouton.disabled = false;
+  }
+});
 
 // Alertes du Menu : prêts en retard, et à rendre aujourd'hui ou demain.
 function afficherAlertes() {
@@ -515,10 +576,76 @@ function cartePret(p, voitTout) {
         ${auteur}
       </dl>
       ${p.note ? `<p class="loan-note">${echapper(p.note)}</p>` : ""}
+      ${blocDiscordClient(p.pseudo, p.statut !== "rembourse")}
       ${p.modifie_le ? `<p class="modifie">Modifié le ${dateCourte(p.modifie_le)}${p.modifie_par ? ` par ${echapper(p.modifie_par)}` : ""}</p>` : ""}
       <div class="loan-actions">${actionsPret(p)}</div>
     </article>`;
 }
+
+// ---------- Identifiant Discord des clients (admin et banquiers) ----------
+// Sert aux rappels envoyés aux clients dans leur salon Discord, et au bouton « Relancer sur Discord ».
+
+let saisieDiscord = false; // un formulaire est ouvert : pas de rafraîchissement automatique
+
+function blocDiscordClient(pseudo, enCours = true) {
+  if (!moi || moi.role === "preteur") return "";
+  const id = clientDe(pseudo)?.discord_id || "";
+  const relance = id && enCours && etatDiscord?.rappels_clients
+    ? `<button type="button" class="ghost petit" data-relance="${echapper(pseudo)}" title="Envoie tout de suite au client la liste de ses prêts en cours, dans le salon des clients">Relancer sur Discord</button>` : "";
+  return `
+    <div class="discord-client" data-pseudo="${echapper(pseudo)}">
+      <span class="discord-etat ${id ? "lie" : ""}">${id ? `Discord du client : <code>${echapper(id)}</code>` : "Discord du client : non renseigné"}</span>
+      <button type="button" class="lien" data-discord-modifier>${id ? "Modifier" : "Ajouter"}</button>
+      ${relance}
+      <form class="ligne-saisie form-discord-client" novalidate hidden>
+        <span class="input-wrap"><input name="discord_id" value="${echapper(id)}" inputmode="numeric" autocomplete="off" placeholder="Identifiant Discord (vide = retirer)" aria-label="Identifiant Discord du client"></span>
+        <button type="submit" class="btn primary">OK</button>
+      </form>
+    </div>`;
+}
+
+// Message de résultat : dans l'Admin ou dans l'Historique, selon où se trouve le bloc.
+const zoneMessageDiscord = (el) => (el.closest("#vue-admin") ? $("message-clients") : $("message-historique"));
+
+document.addEventListener("click", async (e) => {
+  const modifier = e.target.closest("[data-discord-modifier]");
+  if (modifier) {
+    const form = modifier.closest(".discord-client").querySelector(".form-discord-client");
+    form.hidden = !form.hidden;
+    saisieDiscord = !form.hidden;
+    if (!form.hidden) form.discord_id.focus();
+    return;
+  }
+  const relance = e.target.closest("[data-relance]");
+  if (!relance) return;
+  const zone = zoneMessageDiscord(relance);
+  relance.disabled = true;
+  try {
+    const r = await api("POST", "/api/clients/relance", { pseudo: relance.dataset.relance });
+    afficherMessage(zone, `Rappel envoyé à ${r.pseudo} sur Discord (${pluriel(r.lignes, "prêt")} en cours).`, "ok");
+  } catch (err) {
+    afficherMessage(zone, err.message, "erreur");
+  }
+  relance.disabled = false;
+});
+
+document.addEventListener("submit", async (e) => {
+  const form = e.target.closest(".form-discord-client");
+  if (!form) return;
+  e.preventDefault();
+  const pseudo = form.closest(".discord-client").dataset.pseudo;
+  const zone = zoneMessageDiscord(form);
+  try {
+    const r = await api("POST", "/api/clients/discord", { pseudo, discord_id: form.discord_id.value });
+    saisieDiscord = false;
+    afficherMessage(zone, r.discord_id
+      ? `Discord de ${pseudo} enregistré${etatDiscord?.rappels_clients ? " : il recevra ses rappels dans le salon des clients." : "."}`
+      : `Discord de ${pseudo} retiré : plus de rappels pour lui.`, "ok");
+    await chargerPrets();
+  } catch (err) {
+    afficherMessage(zone, err.message, "erreur");
+  }
+});
 
 // Formulaire de modification, à la place de la carte.
 function carteEdition(p) {
@@ -862,7 +989,7 @@ $("synchro-lancer").addEventListener("click", async () => {
 
 // La synchro tourne sur le serveur : la page se met à jour toute seule chaque minute.
 setInterval(() => {
-  if (document.hidden || !moi || enEdition) return; // pas pendant une modification : elle serait effacée
+  if (document.hidden || !moi || enEdition || saisieDiscord) return; // pas pendant une saisie : elle serait effacée
   chargerPrets().catch(() => {});
   chargerSynchro().catch(() => {});
 }, 60000);
@@ -1081,6 +1208,7 @@ function carteClient(c, i) {
         <div><dt>En moyenne</dt><dd>${avance}</dd></div>
         ${decision}
       </dl>
+      ${blocDiscordClient(c.pseudo, Boolean(d && d.prets > d.rembourses))}
       <div class="loan-actions">
         <span class="input-wrap"><select data-i="${i}" aria-label="Badge de ${echapper(c.pseudo)}">${options}</select></span>
         ${c.en_validation && etatDiscord?.actif
@@ -1190,6 +1318,11 @@ const ACTIONS = {
   "client.vote_discord": "Vote Discord appliqué",
   "import.black_pearl": "Import Black-Pearl",
   "synchro.manuelle": "Synchro lancée",
+  "rappel.envoye": "Rappel Discord envoyé",
+  "rappel.client": "Rappel envoyé au client",
+  "client.discord": "Discord du client",
+  "client.relance": "Client relancé sur Discord",
+  "rappels.reglages": "Rappels réglés",
 };
 const CHAMPS = { pseudo: "pseudo", capital: "somme", taux: "taux", malus: "malus", date_pret: "date du prêt", date_rendu: "échéance", note: "note" };
 
@@ -1210,7 +1343,11 @@ function detailJournal(l) {
     case "client.badge": return `${d.pseudo} : ${d.refuse ? `${NOMS_BADGES[d.refuse]} refusé` : d.badge ? NOMS_BADGES[d.badge] : "badge retiré"}`;
     case "client.sondage": return `${d.pseudo} (${NOMS_BADGES[d.niveau] || d.niveau})`;
     case "client.vote_discord": return `${d.pseudo} : ${NOMS_BADGES[d.niveau] || d.niveau} ${d.accepte ? "accordé" : "refusé"} (${d.oui} OUI, ${d.non} NON)`;
-    case "import.black_pearl": return `${d.ajoutes ?? 0} ajouté(s), ${d.mis_a_jour ?? 0} mis à jour`;
+    case "rappel.envoye": return `${d.lignes} ligne(s)`;
+    case "rappel.client": case "client.relance": return `${d.pseudo} · ${pluriel(d.lignes, "prêt")}`;
+    case "client.discord": return `${d.pseudo} : ${d.lie ? "identifiant enregistré" : "identifiant retiré"}`;
+    case "rappels.reglages": return d.actifs ? `activés vers ${d.heure} h${d.mention ? ", avec mention" : ", sans mention"}` : "désactivés";
+        case "import.black_pearl": return `${d.ajoutes ?? 0} ajouté(s), ${d.mis_a_jour ?? 0} mis à jour`;
     default: return "";
   }
 }

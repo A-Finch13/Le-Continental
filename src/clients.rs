@@ -247,8 +247,50 @@ pub fn en_validation_tous(chemin_prets: &Path, chemin_badges: &Path) -> Result<V
         .collect())
 }
 
+// ---------- Identifiants Discord des clients (data/contacts.json) ----------
+//
+// Gérés par l'admin et les banquiers, pour les rappels envoyés aux clients (voir rappels.rs).
+
+fn chemin_contacts(chemin_badges: &Path) -> std::path::PathBuf {
+    chemin_badges.with_file_name("contacts.json")
+}
+
+/// { clé du client : { pseudo, discord_id, par, le } }
+pub fn contacts(chemin_badges: &Path) -> Result<Objet, Erreur> {
+    Ok(match outils::lire_json(&chemin_contacts(chemin_badges))? {
+        Some(Value::Object(o)) => recle(o),
+        _ => Objet::new(),
+    })
+}
+
+/// Identifiant Discord d'un client (vide = retiré).
+pub fn discord_de(contacts: &Objet, cle_client: &str) -> String {
+    contacts.get(cle_client).and_then(|c| c.get("discord_id")).and_then(Value::as_str).unwrap_or("").to_string()
+}
+
+/// Enregistre (ou retire, si vide) l'identifiant Discord d'un client.
+pub fn definir_discord(chemin_badges: &Path, d: &Objet, compte: &Objet) -> Result<Value, Erreur> {
+    let pseudo = texte(d.get("pseudo")).trim().to_string();
+    if pseudo.is_empty() || pseudo.chars().count() > 40 {
+        return saisie("Pseudo : 1 à 40 caractères.");
+    }
+    let discord_id = crate::rappels::lire_id(d.get("discord_id"))?;
+    let _verrou = VERROU.lock().unwrap();
+    let mut tous = contacts(chemin_badges)?;
+    if discord_id.is_empty() {
+        tous.remove(&cle(&pseudo));
+    } else {
+        tous.insert(cle(&pseudo), json!({
+            "pseudo": pseudo, "discord_id": discord_id, "par": chaine_de(compte, "identifiant"), "le": outils::maintenant(),
+        }));
+    }
+    outils::ecrire_json(&chemin_contacts(chemin_badges), &Value::Object(tous), false)?;
+    Ok(json!({"pseudo": pseudo, "discord_id": discord_id}))
+}
+
 pub fn lister(chemin_prets: &Path, chemin_badges: &Path, compte: &Objet) -> Result<Value, Erreur> {
     let (groupes, donnes) = clients_et_decisions(chemin_prets, chemin_badges)?;
+    let carnet = contacts(chemin_badges).unwrap_or_default();
     let voit_tout = VOIT_TOUT.contains(&comptes::role(compte));
     let moi = chaine_de(compte, "id");
     let clients: serde_json::Map<String, Value> = groupes
@@ -268,6 +310,7 @@ pub fn lister(chemin_prets: &Path, chemin_badges: &Path, compte: &Objet) -> Resu
                 v["refuse"] = json!(refuse);
                 v["decide_par"] = json!(champ("par"));
                 v["decide_le"] = json!(champ("le"));
+                v["discord_id"] = json!(discord_de(&carnet, &cle));
             }
             if voit_tout || c.auteurs.iter().any(|a| a == moi) {
                 v["detail"] = json!({

@@ -1,3 +1,4 @@
 data/
 target/
 sauvegardes-serveur/
+secrets.env

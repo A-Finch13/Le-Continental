@@ -72,8 +72,21 @@ Réglage, sur le serveur, dans `/etc/le-continental/le-continental.env` (gardé 
 |---|---|
 | `LC_DISCORD_WEBHOOK` | adresse du webhook du salon (Discord › paramètres du salon › Intégrations › Webhooks). Secrète : ne jamais la mettre dans le code ni sur GitHub |
 | `LC_DISCORD_VOTANTS` | nombre de votes qui suffit pour décider (défaut 4) |
+| `LC_DISCORD_CLIENTS` | facultatif : webhook du salon **des clients**, où chaque client reçoit ses rappels (vide = pas de rappels aux clients). Secrète, comme l'autre |
+| `LC_RAPPELS_CLIENTS_HEURE` | heure d'envoi des rappels aux clients, de 0 à 23 (défaut 10) |
 
 Le bouton **Tester Discord** (Admin › Badges des clients) poste un sondage d'essai d'une heure, marqué « ignorez », et vérifie que le serveur arrive à le relire : sans aucun effet sur le site. L'envoi passe par `curl` (Discord demande HTTPS). Suivi des sondages dans `annonces.json`.
+
+**Rappels Discord des échéances** : chacun les règle pour lui-même dans **Menu › Rappels Discord** (désactivés par défaut) :
+
+- **Recevoir mes rappels** : oui ou non ;
+- **Mon identifiant Discord** : pour être mentionné (et notifié) ; sans lui, le message porte seulement le nom du compte. Il se trouve dans Discord › Paramètres › Avancés › Mode développeur, puis clic droit sur son nom › Copier l'identifiant ;
+- **Heure d'envoi** (10 h par défaut, heure du serveur) ;
+- **Me rappeler** : la veille de l'échéance, le jour même, et/ou les retards (à J+1, J+3, J+7, puis chaque semaine).
+
+Chaque personne reçoit **un seul message par jour**, dans le salon des sondages (réservé aux banquiers et prêteurs), qui regroupe tous **ses** prêts concernés (ceux qu'elle a enregistrés ; ceux de Black-Pearl sont ceux de l'admin), et seule elle peut être notifiée.
+
+**Rappels aux clients** : l'admin et les banquiers enregistrent l'**identifiant Discord d'un client** (« Discord du client » sur les cartes de l'Historique et dans Admin › Badges des clients ; « Linven 🪐 » et « Linven » sont le même client). Si `LC_DISCORD_CLIENTS` est réglé, chaque client reçoit alors **son propre message** dans le salon des clients, une fois par jour à partir de `LC_RAPPELS_CLIENTS_HEURE` : la veille de l'échéance, le jour même, et en retard à J+1, J+3, J+7 puis chaque semaine. Le message ne montre que ses prêts (reste à payer, échéance, hausse du taux en retard) et mentionne son prêteur si celui-ci a donné son identifiant dans ses rappels. **Relancer sur Discord** lui envoie tout de suite la liste de tous ses prêts en cours. Identifiants des clients gardés dans `contacts.json`. **M'envoyer un essai** poste tout de suite son rappel du jour, marqué « Essai ». Le jour du dernier envoi de chacun est gardé dans `rappels.json`.
 
 Limites de saisie : malus de retard **100 %/jour au maximum** (aussi appliqué au calcul des anciens prêts et de ceux de Black-Pearl), taux d'intérêt 1000 % au maximum.
 
@@ -159,6 +172,8 @@ Au premier déploiement, dans le terminal :
 
 Puis, une fois, dans la console Tailscale : **Machines › le-continental › Disable key expiry**, sinon la machine se déconnecte au bout de 180 jours.
 
+**Webhooks Discord depuis le PC** : un fichier `secrets.env` à côté de `deploy.ps1` (jamais envoyé sur GitHub) peut contenir des lignes `LC_DISCORD_…=` et `LC_RAPPELS_…=` ; à chaque déploiement, elles remplacent celles du serveur dans `/etc/le-continental/le-continental.env` (les autres lignes sont gardées), et le fichier envoyé est effacé du serveur. Les autres variables y sont ignorées.
+
 À chaque déploiement, une **copie des données du serveur** (prise avant la mise à jour) est rapatriée dans `sauvegardes-serveur\` sur le PC (les 20 dernières sont gardées ; dossier jamais envoyé sur GitHub, à ne pas partager : il contient les comptes).
 
 Les mises à jour se font avec la même commande : rien n'est redemandé, les données du serveur ne sont jamais écrasées, et si la nouvelle version ne répond pas, l'ancienne est remise. Une fois la nouvelle version vérifiée, l'ancienne et les envois sont supprimés du serveur (`-GarderAncienne` pour la garder). Pour repartir de zéro sur le serveur (comptes, prêts et réglages effacés, après avoir tapé `SUPPRIMER`) : `.\deploy.ps1 -Reinitialiser`.
@@ -188,7 +203,8 @@ src/
   reglages.rs               réglages de chaque compte
   synchro.rs                synchro automatique depuis Black-Pearl
   clients.rs                badges des clients (en validation, Fidèle et VIP donnés par l'admin, Signalé)
-  discord.rs                sondages Discord du passage Fidèle / VIP et décision d'après les votes
+  discord.rs                sondages Discord du passage Fidèle / VIP, décision d'après les votes, envoi des rappels
+  rappels.rs                rappels des échéances : réglages de chacun, messages des prêteurs et des clients
   outils.rs                 fichiers JSON, dates, saisies
 assets/web/                 pages : index.html, login.html, style.css, app.js, login.js (incluses dans le programme)
 deploy.ps1                  déploiement sur le serveur (depuis Windows)
