@@ -170,7 +170,13 @@ impl Synchro {
         let total = liste.as_array().map(Vec::len).unwrap_or(0);
         let plafond = reglages::plafond(&self.fichiers.2, chaine_de(&compte, "id"));
         match prets::importer_black_pearl(&self.fichiers.0, Some(&liste), &compte, plafond, true) {
-            Ok(r) => Ok((r, total)),
+            Ok(r) => {
+                // Chaque prêt supprimé dans Black-Pearl est noté dans le journal du site.
+                for p in r["retires"].as_array().into_iter().flatten() {
+                    crate::journal::noter(&self.fichiers.0.with_file_name("journal.jsonl"), None, "", "synchro.supprime", p.clone());
+                }
+                Ok((r, total))
+            }
             Err(Erreur::Saisie(m)) | Err(Erreur::Fichier(m)) => Err(Echec::Autre(m)),
             Err(Erreur::Introuvable) => Err(Echec::Autre("introuvable".into())),
         }

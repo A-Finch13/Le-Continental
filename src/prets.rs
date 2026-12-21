@@ -435,10 +435,18 @@ pub fn lister_corbeille(chemin: &Path, compte: &Objet) -> Result<Value, Erreur> 
     };
     liste.sort_by(|a, b| chaine_de(b, "supprime_le").cmp(chaine_de(a, "supprime_le")));
     let jour = outils::aujourdhui();
+    let admin = comptes::role(compte) == "admin";
     Ok(Value::Array(liste.iter().filter(|p| peut_gerer(compte, p)).map(|p| {
         let mut e = etat(p, jour);
-        for cle in ["supprime_le", "supprime_par"] {
+        for cle in ["supprime_le", "supprime_par", "supprime_par_bp"] {
             e.insert(cle.into(), p.get(cle).cloned().unwrap_or(Value::Null));
+        }
+        // Black-Pearl n'est connu que de l'admin : pour les autres, un prêt de l'admin parti.
+        if !admin && vient_de_black_pearl(p) {
+            e.remove("bp_id");
+            e.insert("supprime_par".into(), Value::Null);
+            e.insert("supprime_par_bp".into(), Value::Null);
+            e.insert("lecture_seule".into(), json!(true));
         }
         Value::Object(e)
     }).collect()))
@@ -451,6 +459,13 @@ pub fn restaurer(chemin: &Path, id: &str, compte: &Objet) -> Result<Objet, Erreu
     let position = corbeille.iter()
         .position(|p| chaine_de(p, "id") == id && peut_gerer(compte, p))
         .ok_or(Erreur::Introuvable)?;
+    if corbeille[position].get("supprime_par_bp").is_some_and(|v| v == true) {
+        return saisie(if comptes::role(compte) == "admin" {
+            "Ce prêt a été supprimé dans Black-Pearl : recrée-le dans Black-Pearl, la synchro le remettra ici."
+        } else {
+            "Ce prêt ne peut pas être restauré ici."
+        });
+    }
     let mut p = corbeille.remove(position);
     p.remove("supprime_le");
     p.remove("supprime_par");
@@ -571,11 +586,28 @@ pub fn importer_black_pearl(chemin: &Path, liste: Option<&Value>, compte: &Objet
     let mut prets = charger(chemin)?;
     let importe_par_moi = |p: &Objet| p.get("bp_id").is_some_and(|v| !v.is_null()) && chaine_de(p, "auteur") == id_compte;
 
+    // Prêts supprimés dans Black-Pearl : mis à la corbeille (marqués), et rendus dans le résultat
+    // pour le journal et l'alerte de l'admin. Un export vide ne supprime rien (Black-Pearl en panne ?).
+    let mut retires: Vec<Value> = Vec::new();
     if synchro && !propres.is_empty() {
-        let presents: std::collections::HashSet<&str> = propres.iter().map(|p| chaine_de(p, "bp_id")).collect();
-        let avant = prets.len();
-        prets.retain(|p| !(importe_par_moi(p) && !presents.contains(chaine_de(p, "bp_id"))));
-        supprimes = avant - prets.len();
+        let presents: std::collections::HashSet<String> = propres.iter().map(|p| chaine_de(p, "bp_id").to_string()).collect();
+        let (gardes, partis): (Vec<Objet>, Vec<Objet>) = prets.into_iter()
+            .partition(|p| !(importe_par_moi(p) && !presents.contains(chaine_de(p, "bp_id"))));
+        prets = gardes;
+        supprimes = partis.len();
+        if !partis.is_empty() {
+            let mut corbeille = charger_corbeille(chemin)?;
+            let jour = outils::aujourdhui();
+            for mut p in partis {
+                let e = etat(&p, jour);
+                retires.push(json!({"id": p["id"], "pseudo": p["pseudo"], "capital": e["capital"], "reste": e["reste"], "statut": e["statut"]}));
+                p.insert("supprime_le".into(), json!(outils::maintenant()));
+                p.insert("supprime_par".into(), json!("Black-Pearl"));
+                p.insert("supprime_par_bp".into(), json!(true));
+                corbeille.push(p);
+            }
+            sauver_corbeille(chemin, &corbeille)?; // d'abord la corbeille : en cas d'échec, rien n'est perdu
+        }
     }
     for nouveau in propres {
         let bp_id = chaine_de(&nouveau, "bp_id").to_string();
@@ -601,7 +633,7 @@ pub fn importer_black_pearl(chemin: &Path, liste: Option<&Value>, compte: &Objet
     if ajoutes > 0 || mis_a_jour > 0 || supprimes > 0 {
         sauver(chemin, &prets)?;
     }
-    Ok(json!({"ajoutes": ajoutes, "mis_a_jour": mis_a_jour, "inchanges": inchanges, "supprimes": supprimes}))
+    Ok(json!({"ajoutes": ajoutes, "mis_a_jour": mis_a_jour, "inchanges": inchanges, "supprimes": supprimes, "retires": retires}))
 }
 
 #[cfg(test)]
@@ -632,6 +664,38 @@ mod tests {
         assert_eq!(cellule(&json!(12.5)), "12,5");
         assert_eq!(cellule(&json!(-3)), "-3", "un nombre négatif reste un nombre");
         assert_eq!(cellule(&json!("Linven 🪐")), "Linven 🪐");
+    }
+
+    #[test]
+    fn supprime_dans_black_pearl_va_a_la_corbeille() {
+        let dossier = std::env::temp_dir().join(format!("lc-bp-{}", outils::nouvel_id()));
+        let chemin = dossier.join("prets.json");
+        let admin = compte("adm", "admin");
+        let bp = |id: &str, pseudo: &str| json!({"id": id, "pseudo": pseudo, "capital": 1000, "taux": 10, "malus": 0,
+            "date_pret": "2026-12-01", "date_rendu": "2026-12-30"});
+        let r = importer_black_pearl(&chemin, Some(&json!([bp("1", "Linven"), bp("2", "Kaelis")])), &admin, 15.0, true).unwrap();
+        assert_eq!(r["ajoutes"], 2);
+
+        // Le prêt 2 disparaît de Black-Pearl.
+        let r = importer_black_pearl(&chemin, Some(&json!([bp("1", "Linven")])), &admin, 15.0, true).unwrap();
+        assert_eq!(r["supprimes"], 1);
+        assert_eq!(r["retires"][0]["pseudo"], "Kaelis");
+        assert_eq!(tous(&chemin).unwrap().len(), 1);
+        let corbeille = lister_corbeille(&chemin, &admin).unwrap();
+        assert_eq!(corbeille[0]["supprime_par"], "Black-Pearl");
+        assert_eq!(corbeille[0]["supprime_par_bp"], true);
+
+        // Pas de restauration (la synchro le supprimerait encore) ; un banquier ne voit pas Black-Pearl.
+        let id = corbeille[0]["id"].as_str().unwrap().to_string();
+        assert!(matches!(restaurer(&chemin, &id, &admin), Err(Erreur::Saisie(_))));
+        let vu = lister_corbeille(&chemin, &compte("b", "banquier")).unwrap();
+        assert!(vu[0]["supprime_par"].is_null() && vu[0].get("bp_id").is_none());
+
+        // Un export vide ne supprime rien.
+        let r = importer_black_pearl(&chemin, Some(&json!([])), &admin, 15.0, true).unwrap();
+        assert_eq!(r["supprimes"], 0);
+        assert_eq!(tous(&chemin).unwrap().len(), 1);
+        let _ = fs::remove_dir_all(dossier);
     }
 
     #[test]

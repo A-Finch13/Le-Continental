@@ -35,7 +35,7 @@ Le bouton **Sécurité** (en haut) permet à chacun de :
 - En-têtes : CSP stricte (aucun script en ligne), HSTS, `Referrer-Policy: no-referrer`, `Permissions-Policy`, pas d'affichage dans un cadre.
 - Au plus 64 requêtes traitées en même temps : au-delà, le serveur répond « occupé » (503) au lieu de s'épuiser.
 - **Journal des actions** (`journal.jsonl`, onglet Admin) : connexions (réussies et refusées, avec l'adresse), prêts ajoutés, modifiés, remboursés, supprimés et restaurés, comptes, badges, votes Discord, sécurité des comptes. Jamais de mot de passe ni de code.
-- **Corbeille** : un prêt supprimé y reste 30 jours (en bas de l'Historique) ; son auteur, un banquier ou l'admin peut le restaurer.
+- **Corbeille** : un prêt supprimé y reste 30 jours (en bas de l'Historique) ; son auteur, un banquier ou l'admin peut le restaurer. Un prêt supprimé **dans Black-Pearl** y part aussi à la synchro, marqué « supprimé dans Black-Pearl » (pas de restauration ici : la synchro le supprimerait encore ; il se recrée dans Black-Pearl), noté dans le journal, et l'admin voit une alerte dans le Menu jusqu'à ce qu'il clique sur « OK ».
 
 ## Fonctionnalités
 

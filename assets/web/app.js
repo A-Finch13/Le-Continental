@@ -438,6 +438,14 @@ function afficherAlertes() {
       <span class="alerte-noms">${noms(bientot)}</span></span>
       <button type="button" class="ghost" data-aller="en_cours">Voir</button></div>`);
   }
+  // Admin : prêts supprimés dans Black-Pearl (partis à la corbeille) pas encore vus.
+  const supprimesBp = moi.role === "admin" ? nouveauxSupprimesBp() : [];
+  if (supprimesBp.length) {
+    alertes.push(`<div class="alerte bp"><span class="alerte-texte"><b>${pluriel(supprimesBp.length, "prêt")} supprimé${supprimesBp.length > 1 ? "s" : ""} dans Black-Pearl</b>
+      <span class="alerte-noms">${supprimesBp.map((p) => `${echapper(p.pseudo)} (${montant(p.capital)})`).join(", ")} : retiré${supprimesBp.length > 1 ? "s" : ""} d'ici, dans la corbeille.</span></span>
+      <button type="button" class="ghost" data-corbeille>Voir</button>
+      <button type="button" class="ghost" data-bp-vu>OK</button></div>`);
+  }
   $("alertes").innerHTML = alertes.join("");
   $("alertes").hidden = !alertes.length;
   // App installée : le nombre de prêts en retard s'affiche en pastille sur l'icône (si le téléphone le permet).
@@ -446,7 +454,26 @@ function afficherAlertes() {
   }
 }
 
+// Prêts supprimés dans Black-Pearl depuis le dernier « OK » (gardé sur cet appareil).
+const CLE_BP_VUS = "lc_bp_supprimes_vus";
+function nouveauxSupprimesBp() {
+  const vus = localStorage.getItem(CLE_BP_VUS) || "";
+  return corbeille.filter((p) => p.supprime_par_bp && p.supprime_le > vus);
+}
+
 $("alertes").addEventListener("click", (e) => {
+  if (e.target.closest("[data-bp-vu]")) {
+    const derniers = corbeille.filter((p) => p.supprime_par_bp).map((p) => p.supprime_le).sort();
+    if (derniers.length) localStorage.setItem(CLE_BP_VUS, derniers[derniers.length - 1]);
+    afficherAlertes();
+    return;
+  }
+  if (e.target.closest("[data-corbeille]")) {
+    location.hash = "historique";
+    $("corbeille").open = true;
+    setTimeout(() => $("corbeille").scrollIntoView({ behavior: "smooth", block: "start" }), 50);
+    return;
+  }
   const bouton = e.target.closest("[data-aller]");
   if (!bouton) return;
   filtreAuteur = "*"; // ouvre le détail de tous les prêts, filtré sur le statut
@@ -1085,14 +1112,16 @@ function carteSupprime(p) {
         <span class="avatar">${echapper(p.pseudo.charAt(0))}</span>
         <div class="loan-who">
           <strong>${echapper(p.pseudo)}</strong>
-          <span>Supprimé le ${dateCourte(p.supprime_le)}${p.supprime_par ? ` par ${echapper(p.supprime_par)}` : ""}</span>
+          <span>${p.supprime_par_bp ? `Supprimé dans Black-Pearl le ${dateCourte(p.supprime_le)}`
+            : `Supprimé le ${dateCourte(p.supprime_le)}${p.supprime_par ? ` par ${echapper(p.supprime_par)}` : ""}`}</span>
         </div>
         <span class="badge ${p.statut}">${STATUTS[p.statut]}</span>
       </div>
       <p class="small">${montant(p.capital)} prêtées le ${dateCourte(p.date_pret)}, échéance le ${dateCourte(p.date_rendu)}${
         p.auteur_nom && moi.role !== "preteur" ? `, par ${echapper(p.auteur_nom)}` : ""}</p>
-      <div class="loan-actions">
-        <button type="button" class="ghost" data-restaurer="${p.id}">Restaurer</button>
+      <div class="loan-actions">${
+        p.supprime_par_bp ? '<p class="verrou">Pour le remettre, recrée-le dans Black-Pearl : la synchro le ramènera ici.</p>'
+          : p.lecture_seule ? "" : `<button type="button" class="ghost" data-restaurer="${p.id}">Restaurer</button>`}
       </div>
     </article>`;
 }
@@ -1542,6 +1571,7 @@ const ACTIONS = {
   "client.vote_discord": "Vote Discord appliqué",
   "import.black_pearl": "Import Black-Pearl",
   "synchro.manuelle": "Synchro lancée",
+  "synchro.supprime": "Supprimé dans Black-Pearl",
   "rappel.envoye": "Rappel Discord envoyé",
   "rappel.client": "Rappel envoyé au client",
   "client.discord": "Discord du client",
@@ -1572,6 +1602,7 @@ function detailJournal(l) {
     case "client.badge": return `${d.pseudo} : ${d.refuse ? `${NOMS_BADGES[d.refuse]} refusé` : d.badge ? NOMS_BADGES[d.badge] : "badge retiré"}`;
     case "client.sondage": return `${d.pseudo} (${NOMS_BADGES[d.niveau] || d.niveau})`;
     case "client.vote_discord": return `${d.pseudo} : ${NOMS_BADGES[d.niveau] || d.niveau} ${d.accepte ? "accordé" : "refusé"} (${d.oui} OUI, ${d.non} NON)`;
+    case "synchro.supprime": return `${d.pseudo} · ${montant(d.capital ?? 0)}${d.statut === "rembourse" ? " (remboursé)" : d.reste ? ` · reste ${montant(d.reste)}` : ""}`;
     case "rappel.envoye": return `${d.lignes} ligne(s)`;
     case "rappel.client": case "client.relance": return `${d.pseudo} · ${pluriel(d.lignes, "prêt")}`;
     case "client.fusion": return `${d.pseudo} → ${d.avec}`;
