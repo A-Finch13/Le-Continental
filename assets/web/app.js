@@ -986,8 +986,9 @@ async function chargerPrets() {
 
 const JOURS_GRAPHIQUE = 90;
 const G = { l: 52, r: 92, t: 12, b: 28, w: 640, h: 220 }; // marges : à droite, la place des valeurs de fin
-const COULEURS_PERSONNES = ["#338ced", "#e76624", "#3fb27f", "#c45fd6", "#e0b43a", "#e2557a"];
-const COULEUR_AUTRES = "#8a8f98";
+// Couleurs par classes CSS (s1 à s6, autres) : la CSP du serveur interdit les attributs style.
+const COULEURS_PERSONNES = ["s1", "s2", "s3", "s4", "s5", "s6"];
+const COULEUR_AUTRES = "autres";
 const COMPARER = "par"; // valeur du filtre pour une courbe par personne
 let filtreGraphique = "*"; // "*" = tout le monde, COMPARER, sinon le nom du banquier / prêteur
 let joursGraphique = []; // dates de l'axe
@@ -1075,8 +1076,8 @@ function afficherGraphique() {
   courbesGraphique = comparer
     ? courbesParPersonne(groupes)
     : [
-        { nom: "Encours", couleur: "var(--serie-1)", valeurs: serie.map((d) => d.encours), aire: true, etiquette: "encours" },
-        { nom: "Gains cumulés", couleur: "var(--serie-2)", valeurs: serie.map((d) => d.gains), etiquette: "gains" },
+        { nom: "Encours", couleur: "s1", valeurs: serie.map((d) => d.encours), aire: true, etiquette: "encours" },
+        { nom: "Gains cumulés", couleur: "s2", valeurs: serie.map((d) => d.gains), etiquette: "gains" },
       ];
   const courbes = courbesGraphique;
 
@@ -1108,15 +1109,15 @@ function afficherGraphique() {
   $("graphique").innerHTML = `
     ${grille.join("")}
     ${courbes.filter((c) => c.aire).map((c) => `<path class="g-aire" d="${chemin(c.valeurs)}L${x(JOURS_GRAPHIQUE)},${y(0)}L${x(0)},${y(0)}Z"/>`).join("")}
-    ${courbes.map((c) => `<path class="g-ligne" style="stroke:${c.couleur}" d="${chemin(c.valeurs)}"/>`).join("")}
+    ${courbes.map((c) => `<path class="g-ligne ${c.couleur}" d="${chemin(c.valeurs)}"/>`).join("")}
     ${reperes.join("")}
     ${etiquettes.map((e) => `<text class="g-valeur" x="${x(JOURS_GRAPHIQUE) + 8}" y="${e.y}">${echapper(texteFin(e.c))}</text>`).join("")}
     <line class="g-reticule" id="g-reticule" y1="${G.t}" y2="${G.t + hp}" x1="0" x2="0" visibility="hidden"/>
-    ${courbes.map((c, k) => `<circle class="g-point" id="g-point-${k}" style="fill:${c.couleur}" r="4.5" cx="0" cy="0" visibility="hidden"/>`).join("")}
+    ${courbes.map((c, k) => `<circle class="g-point ${c.couleur}" id="g-point-${k}" r="4.5" cx="0" cy="0" visibility="hidden"/>`).join("")}
     <rect class="g-capture" x="${G.l}" y="${G.t}" width="${lp}" height="${hp}"/>`;
 
   $("legende-graphique").innerHTML = courbes
-    .map((c) => `<li><i class="cle" style="background:${c.couleur}"></i>${echapper(comparer ? `Encours ${c.nom}` : c.nom)}</li>`).join("");
+    .map((c) => `<li><i class="cle ${c.couleur}"></i>${echapper(comparer ? `Encours ${c.nom}` : c.nom)}</li>`).join("");
 
   const fin = serie[JOURS_GRAPHIQUE];
   const qui = moi.role === "preteur" ? "Tes prêts"
@@ -1159,7 +1160,7 @@ function survolGraphique(e) {
     ? `<span>Total <b>${montant(courbesGraphique.reduce((s, c) => s + c.valeurs[i], 0))}</b></span>` : "";
   const bulle = $("graphique-bulle");
   bulle.innerHTML = `<b>${dateLongue(joursGraphique[i])}</b>${courbesGraphique.map((c) =>
-    `<span><i class="cle" style="background:${c.couleur}"></i>${echapper(c.nom)} <b>${montant(c.valeurs[i])}</b></span>`).join("")}${total}`;
+    `<span><i class="cle ${c.couleur}"></i>${echapper(c.nom)} <b>${montant(c.valeurs[i])}</b></span>`).join("")}${total}`;
   bulle.hidden = false;
   const zone = $("graphique-zone").getBoundingClientRect();
   const px = cx / echelle;

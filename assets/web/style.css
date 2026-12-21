@@ -908,16 +908,19 @@ h2 { margin: 0; font-size: 11px; font-weight: 700; letter-spacing: 0.2em; text-t
 .bouton-lien { display: inline-flex; align-items: center; justify-content: center; text-decoration: none; }
 
 /* ---------- Graphique : encours et gains cumulés (palette validée sur fond sombre) ---------- */
-.graphique { --serie-1: #338ced; --serie-2: #e76624; margin-bottom: 20px; }
+.graphique { --serie-1: #338ced; --serie-2: #e76624; --serie-3: #3fb27f; --serie-4: #c45fd6; --serie-5: #e0b43a; --serie-6: #e2557a; --serie-autres: #8a8f98; margin-bottom: 20px; }
 .graphique .card-head { align-items: flex-start; flex-wrap: wrap; margin-bottom: 10px; }
-.graphique-outils { display: grid; justify-items: end; gap: 10px; }
+.graphique-outils { display: grid; justify-items: end; gap: 10px; margin-left: auto; }
 .filtre-graphique { width: auto; border-radius: 10px; }
 .filtre-graphique select { padding: 7px 12px; font-size: 13px; font-weight: 600; }
 .legende { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px 14px; margin: 0; padding: 0; list-style: none; font-size: 12.5px; color: var(--muted); }
 .legende li { display: flex; align-items: center; gap: 6px; }
-.cle { display: inline-block; width: 14px; height: 2px; border-radius: 1px; vertical-align: middle; }
-.cle-encours { background: var(--serie-1); }
-.cle-gains { background: var(--serie-2); }
+.cle { display: inline-block; width: 14px; height: 2px; border-radius: 1px; vertical-align: middle; background: var(--c); }
+/* Couleurs des courbes par classe : la CSP interdit les attributs style. */
+.s1 { --c: var(--serie-1); } .s2 { --c: var(--serie-2); } .s3 { --c: var(--serie-3); }
+.s4 { --c: var(--serie-4); } .s5 { --c: var(--serie-5); } .s6 { --c: var(--serie-6); } .autres { --c: var(--serie-autres); }
+.g-ligne { stroke: var(--c); }
+.g-point { fill: var(--c); }
 .graphique-zone { position: relative; }
 #graphique { display: block; width: 100%; height: auto; overflow: visible; touch-action: pan-y; }
 .g-grille { stroke: rgba(255, 255, 255, 0.07); stroke-width: 1; }
