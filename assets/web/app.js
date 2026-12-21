@@ -982,20 +982,26 @@ async function chargerPrets() {
 // ---------- Graphique : encours et gains cumulés sur 90 jours ----------
 // Encours : perles prêtées pas encore rendues ce jour-là (somme prêtée des prêts en cours).
 // Gains cumulés : intérêts des prêts remboursés depuis 90 jours. Même unité, un seul axe.
+// Filtre (admin et banquiers) : tout le monde, une personne, ou l'encours de chacun comparé.
 
 const JOURS_GRAPHIQUE = 90;
 const G = { l: 52, r: 92, t: 12, b: 28, w: 640, h: 220 }; // marges : à droite, la place des valeurs de fin
-let serieGraphique = [];
+const COULEURS_PERSONNES = ["#338ced", "#e76624", "#3fb27f", "#c45fd6", "#e0b43a", "#e2557a"];
+const COULEUR_AUTRES = "#8a8f98";
+const COMPARER = "par"; // valeur du filtre pour une courbe par personne
+let filtreGraphique = "*"; // "*" = tout le monde, COMPARER, sinon le nom du banquier / prêteur
+let joursGraphique = []; // dates de l'axe
+let courbesGraphique = []; // [{ nom, couleur, valeurs, total? }]
 let hautGraphique = 1; // valeur du haut de l'axe, gardée pour le survol
 
-function calculerSerie() {
+function calculerSerie(liste) {
   const auj = jourISO(new Date());
   const debut = plusJours(auj, -JOURS_GRAPHIQUE);
   const serie = [];
   for (let i = 0; i <= JOURS_GRAPHIQUE; i++) {
     const jour = plusJours(debut, i);
     let encours = 0, gains = 0;
-    for (const p of prets) {
+    for (const p of liste) {
       const rendu = p.rembourse_le ? p.rembourse_le.slice(0, 10) : null;
       if (p.date_pret <= jour && (!rendu || rendu > jour)) encours += p.capital;
       if (rendu && rendu > debut && rendu <= jour) gains += p.interets;
@@ -1012,14 +1018,69 @@ function pasRond(max) {
   return [1, 2, 2.5, 5, 10].map((m) => m * puissance).find((m) => m >= brut) || puissance;
 }
 const enCourt = (v) => (v >= 1000 ? `${enK(v)}` : String(Math.round(v)));
+const nomCourt = (nom) => (nom.length > 11 ? `${nom.slice(0, 10)}…` : nom);
+
+// Le sélecteur : seulement pour qui voit les prêts des autres.
+function remplirFiltreGraphique(noms) {
+  const zone = $("zone-filtre-graphique");
+  zone.hidden = moi.role === "preteur" || noms.length < 2;
+  if (zone.hidden) {
+    filtreGraphique = "*";
+    return;
+  }
+  if (filtreGraphique !== "*" && filtreGraphique !== COMPARER && !noms.includes(filtreGraphique)) filtreGraphique = "*";
+  const option = (v, texte) => `<option value="${echapper(v)}" ${v === filtreGraphique ? "selected" : ""}>${echapper(texte)}</option>`;
+  $("filtre-graphique").innerHTML = option("*", "Tout le monde") + option(COMPARER, "Comparer les personnes") +
+    `<optgroup label="Une personne">${noms.map((n) => option(n, n === moi.identifiant ? `${n} (moi)` : n)).join("")}</optgroup>`;
+}
+$("filtre-graphique").addEventListener("change", (e) => {
+  filtreGraphique = e.target.value;
+  afficherGraphique();
+});
+
+// Une courbe d'encours par personne : les 5 plus gros encours d'aujourd'hui, le reste dans « Autres ».
+function courbesParPersonne(groupes) {
+  const series = [...groupes.entries()]
+    .map(([nom, liste]) => ({ nom, serie: calculerSerie(liste) }))
+    .sort((a, b) => b.serie[JOURS_GRAPHIQUE].encours - a.serie[JOURS_GRAPHIQUE].encours ||
+      Math.max(...b.serie.map((d) => d.encours)) - Math.max(...a.serie.map((d) => d.encours)));
+  const gardees = series.length > COULEURS_PERSONNES.length ? series.slice(0, COULEURS_PERSONNES.length - 1) : series;
+  const courbes = gardees.map((s, i) => ({ nom: s.nom, couleur: COULEURS_PERSONNES[i], valeurs: s.serie.map((d) => d.encours) }));
+  const reste = series.slice(gardees.length);
+  if (reste.length) {
+    courbes.push({
+      nom: `Autres (${reste.length})`, couleur: COULEUR_AUTRES,
+      valeurs: joursGraphique.map((_, i) => reste.reduce((s, r) => s + r.serie[i].encours, 0)),
+    });
+  }
+  return courbes;
+}
 
 function afficherGraphique() {
   const carte = $("carte-graphique");
   carte.hidden = !prets.length;
   if (!prets.length) return;
-  serieGraphique = calculerSerie();
-  const serie = serieGraphique;
-  const max = Math.max(1, ...serie.map((d) => Math.max(d.encours, d.gains)));
+  finSurvol();
+  const groupes = new Map();
+  for (const p of prets) {
+    if (!groupes.has(nomAuteur(p))) groupes.set(nomAuteur(p), []);
+    groupes.get(nomAuteur(p)).push(p);
+  }
+  remplirFiltreGraphique([...groupes.keys()].sort((a, b) => a.localeCompare(b, "fr")));
+
+  const comparer = filtreGraphique === COMPARER;
+  const liste = filtreGraphique === "*" || comparer ? prets : groupes.get(filtreGraphique);
+  const serie = calculerSerie(liste);
+  joursGraphique = serie.map((d) => d.jour);
+  courbesGraphique = comparer
+    ? courbesParPersonne(groupes)
+    : [
+        { nom: "Encours", couleur: "var(--serie-1)", valeurs: serie.map((d) => d.encours), aire: true, etiquette: "encours" },
+        { nom: "Gains cumulés", couleur: "var(--serie-2)", valeurs: serie.map((d) => d.gains), etiquette: "gains" },
+      ];
+  const courbes = courbesGraphique;
+
+  const max = Math.max(1, ...courbes.flatMap((c) => c.valeurs));
   const pas = pasRond(max);
   const haut = Math.ceil(max / pas) * pas;
   hautGraphique = haut;
@@ -1027,7 +1088,7 @@ function afficherGraphique() {
   const x = (i) => G.l + (i / JOURS_GRAPHIQUE) * lp;
   const y = yGraphique;
   const hp = G.h - G.t - G.b;
-  const chemin = (cle) => serie.map((d, i) => `${i ? "L" : "M"}${x(i).toFixed(1)},${y(d[cle]).toFixed(1)}`).join("");
+  const chemin = (valeurs) => valeurs.map((v, i) => `${i ? "L" : "M"}${x(i).toFixed(1)},${y(v).toFixed(1)}`).join("");
 
   const grille = [];
   for (let v = 0; v <= haut + 1e-9; v += pas) {
@@ -1035,28 +1096,41 @@ function afficherGraphique() {
       <text class="g-axe" x="${G.l - 8}" y="${y(v) + 4}" text-anchor="end">${enCourt(v)}</text>`);
   }
   const reperes = [0, 45, 90].map((i) =>
-    `<text class="g-axe" x="${x(i)}" y="${G.h - 8}" text-anchor="${i === 0 ? "start" : i === 90 ? "end" : "middle"}">${i === 90 ? "aujourd'hui" : dateCourte(serie[i].jour)}</text>`);
-  const fin = serie[serie.length - 1];
-  // Valeurs en bout de ligne, écartées si elles se chevauchent.
-  let yE = y(fin.encours) + 4, yG = y(fin.gains) + 4;
-  if (Math.abs(yE - yG) < 14) (yE <= yG ? (yE = yG - 14) : (yG = yE - 14));
+    `<text class="g-axe" x="${x(i)}" y="${G.h - 8}" text-anchor="${i === 0 ? "start" : i === 90 ? "end" : "middle"}">${i === 90 ? "aujourd'hui" : dateCourte(joursGraphique[i])}</text>`);
+
+  // Valeurs en bout de ligne, écartées de 14 px si elles se chevauchent.
+  const etiquettes = courbes
+    .map((c) => ({ c, y: y(c.valeurs[JOURS_GRAPHIQUE]) + 4 }))
+    .sort((a, b) => b.y - a.y);
+  for (let k = 1; k < etiquettes.length; k++) etiquettes[k].y = Math.min(etiquettes[k].y, etiquettes[k - 1].y - 14);
+  const texteFin = (c) => `${enCourt(c.valeurs[JOURS_GRAPHIQUE])} ${c.etiquette || nomCourt(c.nom)}`;
+
   $("graphique").innerHTML = `
     ${grille.join("")}
-    <path class="g-aire" d="${chemin("encours")}L${x(JOURS_GRAPHIQUE)},${y(0)}L${x(0)},${y(0)}Z"/>
-    <path class="g-ligne g-encours" d="${chemin("encours")}"/>
-    <path class="g-ligne g-gains" d="${chemin("gains")}"/>
+    ${courbes.filter((c) => c.aire).map((c) => `<path class="g-aire" d="${chemin(c.valeurs)}L${x(JOURS_GRAPHIQUE)},${y(0)}L${x(0)},${y(0)}Z"/>`).join("")}
+    ${courbes.map((c) => `<path class="g-ligne" style="stroke:${c.couleur}" d="${chemin(c.valeurs)}"/>`).join("")}
     ${reperes.join("")}
-    <text class="g-valeur" x="${x(JOURS_GRAPHIQUE) + 8}" y="${yE}">${enCourt(fin.encours)} encours</text>
-    <text class="g-valeur" x="${x(JOURS_GRAPHIQUE) + 8}" y="${yG}">${enCourt(fin.gains)} gains</text>
+    ${etiquettes.map((e) => `<text class="g-valeur" x="${x(JOURS_GRAPHIQUE) + 8}" y="${e.y}">${echapper(texteFin(e.c))}</text>`).join("")}
     <line class="g-reticule" id="g-reticule" y1="${G.t}" y2="${G.t + hp}" x1="0" x2="0" visibility="hidden"/>
-    <circle class="g-point g-encours-point" id="g-point-encours" r="4.5" cx="0" cy="0" visibility="hidden"/>
-    <circle class="g-point g-gains-point" id="g-point-gains" r="4.5" cx="0" cy="0" visibility="hidden"/>
+    ${courbes.map((c, k) => `<circle class="g-point" id="g-point-${k}" style="fill:${c.couleur}" r="4.5" cx="0" cy="0" visibility="hidden"/>`).join("")}
     <rect class="g-capture" x="${G.l}" y="${G.t}" width="${lp}" height="${hp}"/>`;
-  $("aide-graphique").textContent = `${moi.role === "preteur" ? "Tes prêts" : "Tous les prêts que tu vois"} : encours ${montant(fin.encours)}, ${montant(fin.gains)} de gains en 90 jours.`;
+
+  $("legende-graphique").innerHTML = courbes
+    .map((c) => `<li><i class="cle" style="background:${c.couleur}"></i>${echapper(comparer ? `Encours ${c.nom}` : c.nom)}</li>`).join("");
+
+  const fin = serie[JOURS_GRAPHIQUE];
+  const qui = moi.role === "preteur" ? "Tes prêts"
+    : filtreGraphique === "*" ? "Tous les prêts, tout le monde"
+    : comparer ? "Encours de chaque personne"
+    : filtreGraphique === moi.identifiant ? "Tes prêts"
+    : `Prêts de ${filtreGraphique}`;
+  $("aide-graphique").textContent = `${qui} : encours ${montant(fin.encours)}${comparer ? " au total" : ""}, ${montant(fin.gains)} de gains en 90 jours.`;
+
   // Vue en tableau : un point par semaine.
-  const lignes = serie.filter((_, i) => (JOURS_GRAPHIQUE - i) % 7 === 0);
-  $("table-graphique").innerHTML = `<thead><tr><th>Jour</th><th>Encours</th><th>Gains cumulés</th></tr></thead><tbody>${
-    lignes.map((d) => `<tr><td>${dateCourte(d.jour)}</td><td>${montant(d.encours)}</td><td>${montant(d.gains)}</td></tr>`).join("")}</tbody>`;
+  const semaines = joursGraphique.map((_, i) => i).filter((i) => (JOURS_GRAPHIQUE - i) % 7 === 0);
+  const colonnes = comparer ? courbes.map((c) => `Encours ${c.nom}`) : courbes.map((c) => c.nom);
+  $("table-graphique").innerHTML = `<thead><tr><th>Jour</th>${colonnes.map((t) => `<th>${echapper(t)}</th>`).join("")}</tr></thead><tbody>${
+    semaines.map((i) => `<tr><td>${dateCourte(joursGraphique[i])}</td>${courbes.map((c) => `<td>${montant(c.valeurs[i])}</td>`).join("")}</tr>`).join("")}</tbody>`;
 }
 
 function yGraphique(v) {
@@ -1072,23 +1146,27 @@ function survolGraphique(e) {
   const lp = G.w - G.l - G.r;
   const xs = (e.clientX - r.left) * echelle;
   const i = Math.round(Math.min(Math.max((xs - G.l) / lp, 0), 1) * JOURS_GRAPHIQUE);
-  const d = serieGraphique[i];
-  if (!d) return;
+  if (!joursGraphique[i]) return;
   const cx = G.l + (i / JOURS_GRAPHIQUE) * lp;
-  const point = (id, cy) => { const c = $(id); c.setAttribute("cx", cx); c.setAttribute("cy", cy); c.setAttribute("visibility", "visible"); };
   const ret = $("g-reticule");
   ret.setAttribute("x1", cx); ret.setAttribute("x2", cx); ret.setAttribute("visibility", "visible");
-  point("g-point-encours", yGraphique(d.encours));
-  point("g-point-gains", yGraphique(d.gains));
+  courbesGraphique.forEach((c, k) => {
+    const point = $(`g-point-${k}`);
+    point.setAttribute("cx", cx); point.setAttribute("cy", yGraphique(c.valeurs[i])); point.setAttribute("visibility", "visible");
+  });
+  const comparer = filtreGraphique === COMPARER;
+  const total = comparer
+    ? `<span>Total <b>${montant(courbesGraphique.reduce((s, c) => s + c.valeurs[i], 0))}</b></span>` : "";
   const bulle = $("graphique-bulle");
-  bulle.innerHTML = `<b>${dateLongue(d.jour)}</b><span><i class="cle cle-encours"></i>Encours <b>${montant(d.encours)}</b></span><span><i class="cle cle-gains"></i>Gains cumulés <b>${montant(d.gains)}</b></span>`;
+  bulle.innerHTML = `<b>${dateLongue(joursGraphique[i])}</b>${courbesGraphique.map((c) =>
+    `<span><i class="cle" style="background:${c.couleur}"></i>${echapper(c.nom)} <b>${montant(c.valeurs[i])}</b></span>`).join("")}${total}`;
   bulle.hidden = false;
   const zone = $("graphique-zone").getBoundingClientRect();
   const px = cx / echelle;
   const gauche = px + bulle.offsetWidth + 16 > zone.width ? px - bulle.offsetWidth - 12 : px + 12;
   bulle.style.left = `${Math.max(0, gauche)}px`;
-  // En haut ou en bas du graphique : du côté le plus loin des deux points survolés.
-  const points = [yGraphique(d.encours), yGraphique(d.gains)].map((v) => v / echelle);
+  // En haut ou en bas du graphique : du côté le plus loin des points survolés.
+  const points = courbesGraphique.map((c) => yGraphique(c.valeurs[i]) / echelle);
   const hb = bulle.offsetHeight;
   const choix = [8, Math.max(8, zone.height - hb - 40)];
   const ecart = (haut) => Math.min(...points.map((p) => (p < haut ? haut - p : p > haut + hb ? p - haut - hb : -1)));
@@ -1096,7 +1174,8 @@ function survolGraphique(e) {
 }
 function finSurvol() {
   $("graphique-bulle").hidden = true;
-  for (const id of ["g-reticule", "g-point-encours", "g-point-gains"]) $(id)?.setAttribute("visibility", "hidden");
+  $("g-reticule")?.setAttribute("visibility", "hidden");
+  document.querySelectorAll("#graphique .g-point").forEach((p) => p.setAttribute("visibility", "hidden"));
 }
 $("graphique").addEventListener("pointermove", survolGraphique);
 $("graphique").addEventListener("pointerleave", finSurvol);

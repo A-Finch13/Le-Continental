@@ -325,10 +325,15 @@
             <h2 id="titre-graphique">Évolution sur 90 jours</h2>
             <p class="small" id="aide-graphique"></p>
           </div>
-          <ul class="legende" aria-label="Légende">
-            <li><i class="cle cle-encours"></i>Encours</li>
-            <li><i class="cle cle-gains"></i>Gains cumulés</li>
-          </ul>
+          <div class="graphique-outils">
+            <span class="input-wrap filtre-graphique" id="zone-filtre-graphique" hidden>
+              <select id="filtre-graphique" aria-label="Prêts affichés sur le graphique"></select>
+            </span>
+            <ul class="legende" id="legende-graphique" aria-label="Légende">
+              <li><i class="cle cle-encours"></i>Encours</li>
+              <li><i class="cle cle-gains"></i>Gains cumulés</li>
+            </ul>
+          </div>
         </div>
         <div class="graphique-zone" id="graphique-zone">
           <svg id="graphique" viewBox="0 0 640 220" role="img" aria-labelledby="titre-graphique aide-graphique"></svg>
