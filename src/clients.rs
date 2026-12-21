@@ -15,10 +15,12 @@
 //! Tout est calculé sur tous les prêts du client, quel que soit le banquier ou le prêteur qui les
 //! a faits. Un client est reconnu par son pseudo, sans tenir compte des majuscules, des espaces
 //! ni des émojis ou symboles ajoutés (« Linven 🪐 » et « linven » sont le même client).
+//! L'admin peut aussi fusionner deux pseudos (« Linven2 » est « Linven ») :
+//! table d'alias dans data/alias.json, appliquée par `cle` partout où un client est reconnu.
 
-use std::collections::BTreeMap;
-use std::path::Path;
-use std::sync::Mutex;
+use std::collections::{BTreeMap, HashMap};
+use std::path::{Path, PathBuf};
+use std::sync::{Mutex, RwLock};
 
 use chrono::NaiveDate;
 use serde_json::{json, Value};
@@ -82,10 +84,19 @@ impl Client {
     }
 }
 
-/// Clé d'un client : lettres, chiffres et « -_.' » du pseudo, en minuscules, espaces resserrés.
-/// Les émojis et autres symboles ne comptent pas (si le pseudo n'a que ça, il est gardé tel quel).
-/// Même règle dans assets/web/app.js (cleClient).
+/// Clé d'un client : celle de son pseudo, puis celle du pseudo principal s'il a été fusionné.
 pub fn cle(pseudo: &str) -> String {
+    let normale = normaliser(pseudo);
+    match ALIAS.read().unwrap().as_ref() {
+        Some((_, table)) => resoudre(&normale, table),
+        None => normale,
+    }
+}
+
+/// Lettres, chiffres et « -_.' » du pseudo, en minuscules, espaces resserrés. Les émojis et autres
+/// symboles ne comptent pas (si le pseudo n'a que ça, il est gardé tel quel).
+/// Même règle dans assets/web/app.js (cleClient).
+pub fn normaliser(pseudo: &str) -> String {
     let garde: String = pseudo
         .chars()
         .map(|c| if c.is_alphanumeric() || "-_.'".contains(c) { c } else { ' ' })
@@ -94,13 +105,113 @@ pub fn cle(pseudo: &str) -> String {
     if cle.is_empty() { pseudo.trim().to_lowercase() } else { cle }
 }
 
-/// Remet les clés d'un fichier (badges, annonces) à la règle de `cle` (anciens pseudos avec émojis).
+/// Remet les clés d'un fichier (badges, annonces, contacts) à la règle de `cle` (anciens pseudos
+/// avec émojis, pseudos fusionnés). Si deux entrées tombent sur la même clé, celle du pseudo
+/// principal est gardée.
 pub fn recle(o: Objet) -> Objet {
     let mut n = Objet::new();
-    for (k, v) in o {
+    let (principales, autres): (Vec<_>, Vec<_>) = o.into_iter().partition(|(k, _)| cle(k) == *k);
+    for (k, v) in principales.into_iter().chain(autres) {
         n.entry(cle(&k)).or_insert(v);
     }
     n
+}
+
+// ---------- Pseudos fusionnés (data/alias.json) ----------
+//
+// { clé de l'alias : { vers : clé du pseudo principal, pseudo, vers_pseudo, par, le } }.
+// Gardé en mémoire (chargé au démarrage, mis à jour à chaque fusion) car `cle` sert partout.
+
+type TableAlias = HashMap<String, String>;
+static ALIAS: RwLock<Option<(PathBuf, TableAlias)>> = RwLock::new(None);
+
+/// Suit les fusions jusqu'au pseudo principal (10 étapes au plus : jamais de boucle infinie).
+fn resoudre(normale: &str, table: &TableAlias) -> String {
+    let mut c = normale.to_string();
+    for _ in 0..10 {
+        match table.get(&c) {
+            Some(vers) => c = vers.clone(),
+            None => break,
+        }
+    }
+    c
+}
+
+fn lire_alias(chemin: &Path) -> Result<Objet, Erreur> {
+    Ok(match outils::lire_json(chemin)? {
+        Some(Value::Object(o)) => o,
+        _ => Objet::new(),
+    })
+}
+
+fn table_de(o: &Objet) -> TableAlias {
+    o.iter().filter_map(|(k, v)| v.get("vers").and_then(Value::as_str).map(|vers| (k.clone(), vers.to_string()))).collect()
+}
+
+/// Au démarrage : charge les fusions.
+pub fn initialiser_alias(chemin: PathBuf) -> Result<(), Erreur> {
+    let table = table_de(&lire_alias(&chemin)?);
+    *ALIAS.write().unwrap() = Some((chemin, table));
+    Ok(())
+}
+
+fn chemin_alias() -> Result<PathBuf, Erreur> {
+    ALIAS.read().unwrap().as_ref().map(|(c, _)| c.clone()).ok_or_else(|| Erreur::Fichier("fusions non chargées".into()))
+}
+
+/// « pseudo » devient le même client que « avec » (badges, rappels, Discord, statistiques).
+pub fn fusionner(d: &Objet, compte: &Objet) -> Result<Value, Erreur> {
+    let (pseudo, avec) = (texte(d.get("pseudo")).trim().to_string(), texte(d.get("avec")).trim().to_string());
+    if pseudo.is_empty() || avec.is_empty() || pseudo.chars().count() > 40 || avec.chars().count() > 40 {
+        return saisie("Les deux pseudos : 1 à 40 caractères.");
+    }
+    let chemin = chemin_alias()?;
+    let _verrou = VERROU.lock().unwrap();
+    let mut o = lire_alias(&chemin)?;
+    let table = table_de(&o);
+    let (source, cible) = (normaliser(&pseudo), resoudre(&normaliser(&avec), &table));
+    if resoudre(&source, &table) == cible {
+        return saisie(format!("« {pseudo} » et « {avec} » sont déjà le même client."));
+    }
+    // Si « pseudo » était le principal d'autres alias, ils suivent (la chaîne mène à la cible).
+    o.insert(source, json!({
+        "vers": cible, "pseudo": pseudo, "vers_pseudo": avec, "par": chaine_de(compte, "identifiant"), "le": outils::maintenant(),
+    }));
+    outils::copie_de_secours(&chemin, 30)?;
+    outils::ecrire_json(&chemin, &Value::Object(o.clone()), false)?;
+    *ALIAS.write().unwrap() = Some((chemin, table_de(&o)));
+    Ok(json!({"pseudo": pseudo, "avec": avec}))
+}
+
+/// Annule une fusion : « pseudo » redevient un client à part.
+pub fn separer(d: &Objet) -> Result<Value, Erreur> {
+    let pseudo = texte(d.get("pseudo"));
+    let chemin = chemin_alias()?;
+    let _verrou = VERROU.lock().unwrap();
+    let mut o = lire_alias(&chemin)?;
+    if o.remove(&normaliser(&pseudo)).is_none() {
+        return Err(Erreur::Introuvable);
+    }
+    outils::ecrire_json(&chemin, &Value::Object(o.clone()), false)?;
+    *ALIAS.write().unwrap() = Some((chemin, table_de(&o)));
+    Ok(json!({"pseudo": pseudo}))
+}
+
+/// Pour la page : alias -> clé principale (la page applique la même règle que `cle`), et, par
+/// client principal, les pseudos fusionnés avec lui.
+fn alias_pour_la_page() -> (Objet, HashMap<String, Vec<Value>>) {
+    let garde = ALIAS.read().unwrap();
+    let Some((chemin, table)) = garde.as_ref() else { return (Objet::new(), HashMap::new()) };
+    let details = lire_alias(chemin).unwrap_or_default();
+    let mut vers_principal = Objet::new();
+    let mut par_client: HashMap<String, Vec<Value>> = HashMap::new();
+    for (alias, _) in table {
+        let principal = resoudre(alias, table);
+        vers_principal.insert(alias.clone(), json!(principal));
+        let pseudo = details.get(alias).and_then(|d| d.get("pseudo")).cloned().unwrap_or(json!(alias));
+        par_client.entry(principal).or_default().push(pseudo);
+    }
+    (vers_principal, par_client)
 }
 
 /// Regroupe les prêts par client.
@@ -112,8 +223,10 @@ pub fn regrouper(prets: &[Objet], jour: NaiveDate) -> BTreeMap<String, Client> {
             continue;
         }
         let e = prets::etat(p, jour);
-        let c = clients.entry(cle(pseudo)).or_default();
-        if c.pseudo.is_empty() {
+        let cle_client = cle(pseudo);
+        let c = clients.entry(cle_client.clone()).or_default();
+        // Nom affiché : de préférence celui du pseudo principal (pas celui d'un alias fusionné).
+        if c.pseudo.is_empty() || (normaliser(&c.pseudo) != cle_client && normaliser(pseudo) == cle_client) {
             c.pseudo = pseudo.to_string();
         }
         c.prets += 1;
@@ -291,6 +404,7 @@ pub fn definir_discord(chemin_badges: &Path, d: &Objet, compte: &Objet) -> Resul
 pub fn lister(chemin_prets: &Path, chemin_badges: &Path, compte: &Objet) -> Result<Value, Erreur> {
     let (groupes, donnes) = clients_et_decisions(chemin_prets, chemin_badges)?;
     let carnet = contacts(chemin_badges).unwrap_or_default();
+    let (alias, alias_par_client) = alias_pour_la_page();
     let voit_tout = VOIT_TOUT.contains(&comptes::role(compte));
     let moi = chaine_de(compte, "id");
     let clients: serde_json::Map<String, Value> = groupes
@@ -311,6 +425,7 @@ pub fn lister(chemin_prets: &Path, chemin_badges: &Path, compte: &Objet) -> Resu
                 v["decide_par"] = json!(champ("par"));
                 v["decide_le"] = json!(champ("le"));
                 v["discord_id"] = json!(discord_de(&carnet, &cle));
+                v["alias"] = json!(alias_par_client.get(&cle).cloned().unwrap_or_default());
             }
             if voit_tout || c.auteurs.iter().any(|a| a == moi) {
                 v["detail"] = json!({
@@ -335,12 +450,23 @@ pub fn lister(chemin_prets: &Path, chemin_badges: &Path, compte: &Objet) -> Resu
         },
         "voit_progression": voit_tout,
         "clients": clients,
+        "alias": alias,
     }))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn fusions_suivies_sans_boucle() {
+        let table: TableAlias = [("linven2".into(), "linven".into()), ("lin".into(), "linven2".into()),
+            ("a".into(), "b".into()), ("b".into(), "a".into())].into_iter().collect();
+        assert_eq!(resoudre("linven2", &table), "linven");
+        assert_eq!(resoudre("lin", &table), "linven", "chaîne de fusions");
+        assert_eq!(resoudre("autre", &table), "autre");
+        resoudre("a", &table); // boucle : s'arrête quand même
+    }
 
     #[test]
     fn emojis_ignores_dans_le_pseudo() {

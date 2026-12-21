@@ -123,7 +123,8 @@ pub fn etat(p: &Objet, aujourdhui: NaiveDate) -> Objet {
         "en_cours"
     };
     let calcul = calculer_pret(nombre_de(p, "capital", 0.0), taux_applique);
-    let deja_verse = p.get("deja_verse").and_then(Value::as_i64).unwrap_or(0); // versements partiels de Black-Pearl
+    // Versements partiels : ceux de Black-Pearl (deja_verse) et ceux notés ici (versements).
+    let deja_verse = p.get("deja_verse").and_then(Value::as_i64).unwrap_or(0) + total_versements(p);
     let reste = if statut == "rembourse" { 0 } else { (calcul.a_rembourser - deja_verse).max(0) };
 
     let mut e = p.clone();
@@ -143,6 +144,13 @@ pub fn etat(p: &Objet, aujourdhui: NaiveDate) -> Objet {
     e.insert("statut".into(), json!(statut));
     e.insert("jours_restants".into(), json!(outils::jours_entre(aujourdhui, echeance)));
     e
+}
+
+/// Somme des versements partiels notés sur le site.
+fn total_versements(p: &Objet) -> i64 {
+    p.get("versements").and_then(Value::as_array).map_or(0, |l| {
+        l.iter().map(|v| v.get("montant").and_then(Value::as_i64).unwrap_or(0)).sum()
+    })
 }
 
 // ---------- Actions ----------
@@ -222,6 +230,7 @@ pub fn marquer_rembourse(chemin: &Path, id: &str, rembourse: bool, compte: &Obje
     refuser_si_black_pearl(p, compte)?;
     let valeur = if rembourse { json!(outils::aujourdhui().format("%Y-%m-%d").to_string()) } else { Value::Null };
     p.insert("rembourse_le".into(), valeur);
+    p.remove("rembourse_par_versement");
     let e = etat(p, outils::aujourdhui());
     sauver(chemin, &prets)?;
     Ok(Value::Object(e))
@@ -258,6 +267,123 @@ fn meme_valeur(a: Option<&Value>, b: &Value) -> bool {
         (Some(x), Some(y)) => x == y,
         _ => a == Some(b),
     }
+}
+
+// ---------- Export CSV (pour Excel, LibreOffice, Google Sheets) ----------
+
+/// Une cellule CSV : entre guillemets si besoin, et jamais lue comme une formule par le tableur
+/// (un pseudo « =HYPERLINK(…) » resterait du texte).
+fn cellule(v: &Value) -> String {
+    let mut t = match v {
+        Value::Null => String::new(),
+        Value::String(s) => s.clone(),
+        Value::Number(n) => n.as_f64().map(|x| outils::court(x).replace('.', ",")).unwrap_or_default(),
+        autre => autre.to_string(),
+    };
+    if t.starts_with(['=', '+', '-', '@', '\t', '\r']) && !matches!(v, Value::Number(_)) {
+        t.insert(0, '\'');
+    }
+    if t.contains([';', '"', '\n', '\r']) {
+        t = format!("\"{}\"", t.replace('"', "\"\""));
+    }
+    t
+}
+
+/// Les prêts que ce compte voit, en CSV (séparateur « ; », virgule décimale, UTF-8 avec BOM :
+/// Excel en français l'ouvre directement).
+pub fn exporter_csv(chemin: &Path, compte: &Objet) -> Result<String, Erreur> {
+    const COLONNES: [(&str, &str); 16] = [
+        ("pseudo", "Pseudo"), ("capital", "Somme prêtée"), ("taux", "Taux (%)"), ("malus", "Malus (%/jour)"),
+        ("date_pret", "Prêté le"), ("date_rendu", "Échéance"), ("statut", "Statut"), ("taux_applique", "Taux appliqué (%)"),
+        ("interets", "Intérêts"), ("a_rembourser", "À rembourser"), ("deja_verse", "Déjà versé"), ("reste", "Reste"),
+        ("rembourse_le", "Remboursé le"), ("jours_retard", "Jours de retard"), ("auteur_nom", "Prêteur"), ("note", "Note"),
+    ];
+    let Value::Array(liste) = lister(chemin, compte)? else { return Ok(String::new()) };
+    let mut csv = String::from("\u{feff}");
+    csv.push_str(&COLONNES.iter().map(|(_, titre)| *titre).collect::<Vec<_>>().join(";"));
+    csv.push_str("\r\n");
+    for p in &liste {
+        let ligne: Vec<String> = COLONNES.iter().map(|(cle, _)| {
+            let v = p.get(*cle).cloned().unwrap_or(Value::Null);
+            match (*cle, v.as_str()) {
+                ("statut", Some(s)) => match s { "rembourse" => "Remboursé", "en_retard" => "En retard", _ => "En cours" }.to_string(),
+                _ => cellule(&v),
+            }
+        }).collect();
+        csv.push_str(&ligne.join(";"));
+        csv.push_str("\r\n");
+    }
+    Ok(csv)
+}
+
+// ---------- Versements partiels ----------
+//
+// Le client rend une partie : le reste à payer baisse. Quand les versements couvrent tout, le prêt
+// est noté remboursé à la date du dernier versement (« rembourse_par_versement »), ce qu'annule le
+// retrait de ce versement.
+
+/// Ajoute un versement {montant, le (AAAA-MM-JJ, aujourd'hui par défaut)}.
+pub fn ajouter_versement(chemin: &Path, id: &str, d: &Objet, compte: &Objet) -> Result<Value, Erreur> {
+    let montant = entier_superieur(nombre_borne(d, "montant", "Montant versé", true, None, SOMME_MAX)?);
+    let aujourdhui = outils::aujourdhui();
+    let le = match texte(d.get("le")).trim() {
+        "" => aujourdhui,
+        t => date_iso(t).ok_or_else(|| Erreur::Saisie("Date du versement invalide.".into()))?,
+    };
+    if le > aujourdhui {
+        return saisie("Le versement ne peut pas être dans le futur.");
+    }
+    let _verrou = VERROU.lock().unwrap();
+    let mut prets = charger(chemin)?;
+    let p = prets.iter_mut()
+        .find(|p| chaine_de(p, "id") == id && peut_gerer(compte, p))
+        .ok_or(Erreur::Introuvable)?;
+    refuser_si_black_pearl(p, compte)?;
+    if date_iso(chaine_de(p, "date_pret")).is_some_and(|debut| le < debut) {
+        return saisie("Le versement ne peut pas être avant la date du prêt.");
+    }
+    let avant = etat(p, aujourdhui);
+    if chaine_de(&avant, "statut") == "rembourse" {
+        return saisie("Ce prêt est déjà remboursé.");
+    }
+    let reste = nombre_de(&avant, "reste", 0.0) as i64;
+    if montant > reste {
+        return saisie(format!("Le versement dépasse le reste à payer ({reste}). Utilise « Marquer remboursé » s'il a tout rendu."));
+    }
+    let le_iso = le.format("%Y-%m-%d").to_string();
+    let liste = p.entry("versements").or_insert_with(|| json!([]));
+    if let Some(l) = liste.as_array_mut() {
+        l.push(json!({"montant": montant, "le": le_iso, "par": chaine_de(compte, "identifiant")}));
+    }
+    if montant == reste {
+        p.insert("rembourse_le".into(), json!(le_iso));
+        p.insert("rembourse_par_versement".into(), json!(true));
+    }
+    let e = etat(p, aujourdhui);
+    sauver(chemin, &prets)?;
+    Ok(Value::Object(e))
+}
+
+/// Retire le versement n° `numero` (0 = le premier).
+pub fn retirer_versement(chemin: &Path, id: &str, numero: usize, compte: &Objet) -> Result<Value, Erreur> {
+    let _verrou = VERROU.lock().unwrap();
+    let mut prets = charger(chemin)?;
+    let p = prets.iter_mut()
+        .find(|p| chaine_de(p, "id") == id && peut_gerer(compte, p))
+        .ok_or(Erreur::Introuvable)?;
+    refuser_si_black_pearl(p, compte)?;
+    let Some(liste) = p.get_mut("versements").and_then(Value::as_array_mut) else { return Err(Erreur::Introuvable) };
+    if numero >= liste.len() {
+        return Err(Erreur::Introuvable);
+    }
+    let retire = liste.remove(numero);
+    if p.remove("rembourse_par_versement").is_some() {
+        p.insert("rembourse_le".into(), Value::Null); // le prêt n'est plus soldé
+    }
+    let mut e = etat(p, outils::aujourdhui());
+    e.insert("versement_retire".into(), retire);
+    sauver(chemin, &prets)?;
+    Ok(Value::Object(e))
 }
 
 // ---------- Corbeille (data/corbeille.json) ----------
@@ -496,6 +622,44 @@ mod tests {
         let Value::Object(d) = json!({"pseudo": pseudo, "capital": capital, "taux": "10", "malus": "0",
             "date_pret": "2026-12-01", "date_rendu": "2026-12-10", "note": ""}) else { panic!() };
         d
+    }
+
+    #[test]
+    fn csv_sans_formule() {
+        assert_eq!(cellule(&json!("=HYPERLINK(\"x\")")), "\"'=HYPERLINK(\"\"x\"\")\"");
+        assert_eq!(cellule(&json!("-5 perles")), "'-5 perles");
+        assert_eq!(cellule(&json!("a;b")), "\"a;b\"");
+        assert_eq!(cellule(&json!(12.5)), "12,5");
+        assert_eq!(cellule(&json!(-3)), "-3", "un nombre négatif reste un nombre");
+        assert_eq!(cellule(&json!("Linven 🪐")), "Linven 🪐");
+    }
+
+    #[test]
+    fn versements_partiels() {
+        let dossier = std::env::temp_dir().join(format!("lc-versements-{}", outils::nouvel_id()));
+        let chemin = dossier.join("prets.json");
+        let alice = compte("alice", "preteur");
+        let mut d = saisie("Linven", 1000);
+        d.insert("date_pret".into(), json!("2026-01-01"));
+        d.insert("date_rendu".into(), json!("2099-01-01"));
+        let id = ajouter(&chemin, &d, &alice, 15.0).unwrap()["id"].as_str().unwrap().to_string();
+        let versement = |m: i64| { let Value::Object(v) = json!({"montant": m}) else { panic!() }; v };
+
+        // 1000 + 10 % = 1100 à rendre.
+        let e = ajouter_versement(&chemin, &id, &versement(400), &alice).unwrap();
+        assert_eq!((e["deja_verse"].as_i64(), e["reste"].as_i64(), e["statut"].as_str()), (Some(400), Some(700), Some("en_cours")));
+        assert!(ajouter_versement(&chemin, &id, &versement(701), &alice).is_err(), "plus que le reste");
+        assert!(ajouter_versement(&chemin, &id, &versement(0), &alice).is_err());
+
+        // Le dernier versement solde le prêt ; le retirer le rouvre.
+        let e = ajouter_versement(&chemin, &id, &versement(700), &alice).unwrap();
+        assert_eq!((e["reste"].as_i64(), e["statut"].as_str()), (Some(0), Some("rembourse")));
+        assert!(ajouter_versement(&chemin, &id, &versement(1), &alice).is_err(), "déjà remboursé");
+        let e = retirer_versement(&chemin, &id, 1, &alice).unwrap();
+        assert_eq!((e["reste"].as_i64(), e["statut"].as_str()), (Some(700), Some("en_cours")));
+        assert!(retirer_versement(&chemin, &id, 5, &alice).is_err());
+        assert!(retirer_versement(&chemin, &id, 0, &compte("bob", "preteur")).is_err(), "pas son prêt");
+        let _ = fs::remove_dir_all(dossier);
     }
 
     #[test]

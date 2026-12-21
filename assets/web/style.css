@@ -889,3 +889,52 @@ h2 { margin: 0; font-size: 11px; font-weight: 700; letter-spacing: 0.2em; text-t
 .lien:focus-visible { outline: 2px solid rgba(96, 165, 250, 0.7); outline-offset: 2px; border-radius: 4px; }
 .discord-client .ghost.petit { margin-left: auto; padding: 5px 10px; font-size: 12px; }
 .discord-client .form-discord-client { margin-top: 4px; }
+
+/* ---------- Versements partiels ---------- */
+.versements { display: grid; gap: 4px; margin: 0; padding: 8px 12px; border-radius: 10px; background: rgba(74, 222, 128, 0.06); list-style: none; font-size: 12.5px; color: var(--muted); }
+.versements li { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.versements b { color: var(--ok); font-weight: 700; }
+.lien.danger { color: var(--danger); }
+.form-versement { flex-wrap: wrap; }
+.form-versement .input-wrap { flex: 1 1 120px; }
+
+/* ---------- Fusion de pseudos (Admin › Badges des clients) ---------- */
+.fusion-client { display: grid; gap: 6px; font-size: 12.5px; }
+.fusion-client .small { margin: 0; }
+.alias { display: inline-flex; align-items: center; gap: 6px; margin-right: 8px; padding: 1px 8px; border-radius: 999px; background: rgba(255, 255, 255, 0.07); color: var(--muted); }
+.fusion-client > .lien { justify-self: start; }
+.bouton-lien { display: inline-flex; align-items: center; justify-content: center; text-decoration: none; }
+
+/* ---------- Graphique : encours et gains cumulés (palette validée sur fond sombre) ---------- */
+.graphique { --serie-1: #338ced; --serie-2: #e76624; margin-bottom: 20px; }
+.graphique .card-head { align-items: flex-start; flex-wrap: wrap; margin-bottom: 10px; }
+.legende { display: flex; gap: 14px; margin: 0; padding: 0; list-style: none; font-size: 12.5px; color: var(--muted); }
+.legende li { display: flex; align-items: center; gap: 6px; }
+.cle { display: inline-block; width: 14px; height: 2px; border-radius: 1px; vertical-align: middle; }
+.cle-encours { background: var(--serie-1); }
+.cle-gains { background: var(--serie-2); }
+.graphique-zone { position: relative; }
+#graphique { display: block; width: 100%; height: auto; overflow: visible; touch-action: pan-y; }
+.g-grille { stroke: rgba(255, 255, 255, 0.07); stroke-width: 1; }
+.g-axe { fill: var(--dim); font-size: 11px; font-variant-numeric: tabular-nums; }
+.g-valeur { fill: var(--muted); font-size: 11.5px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.g-ligne { fill: none; stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
+.g-encours { stroke: var(--serie-1); }
+.g-gains { stroke: var(--serie-2); }
+.g-aire { fill: var(--serie-1); fill-opacity: 0.1; stroke: none; }
+.g-reticule { stroke: rgba(255, 255, 255, 0.25); stroke-width: 1; }
+.g-point { stroke: #0c0c10; stroke-width: 2; }
+.g-encours-point { fill: var(--serie-1); }
+.g-gains-point { fill: var(--serie-2); }
+.g-capture { fill: transparent; cursor: crosshair; }
+.graphique-bulle { position: absolute; z-index: 2; display: grid; gap: 3px; min-width: 190px; padding: 9px 12px; border: 1px solid var(--border); border-radius: 12px; background: rgba(12, 12, 16, 0.96); font-size: 12.5px; color: var(--muted); pointer-events: none; }
+.graphique-bulle b { color: var(--text); }
+.graphique-bulle span { display: flex; align-items: center; gap: 6px; }
+.graphique-bulle span b { margin-left: auto; padding-left: 10px; font-variant-numeric: tabular-nums; }
+.graphique-table { margin-top: 10px; }
+.graphique-table summary { cursor: pointer; color: var(--accent-soft); font-size: 13px; }
+.graphique-table .tableau { margin-top: 8px; }
+@media (max-width: 700px) {
+  .graphique .card-head { margin-bottom: 4px; }
+  .g-axe, .g-valeur { font-size: 13px; }
+}

@@ -461,10 +461,13 @@ $("alertes").addEventListener("click", (e) => {
 
 let voitEligibilite = false;
 let etatDiscord = null; // admin : sondages Discord actifs, et la dernière erreur
-// Même règle que clients::cle (src/clients.rs) : émojis et symboles ne comptent pas.
+// Même règle que clients::cle (src/clients.rs) : émojis et symboles ne comptent pas, puis les
+// pseudos fusionnés par l'admin mènent au pseudo principal (table envoyée par le serveur).
+let aliasClients = {};
 function cleClient(pseudo) {
   const cle = pseudo.replace(/[^\p{Alphabetic}\p{N}\-_.'\s]/gu, " ").split(/\s+/).filter(Boolean).join(" ").toLowerCase();
-  return cle || pseudo.trim().toLowerCase();
+  const normale = cle || pseudo.trim().toLowerCase();
+  return aliasClients[normale] || normale;
 }
 const clientDe = (pseudo) => clients[cleClient(pseudo)];
 // 45 000 -> « 45k » (arrondi vers le bas : on n'annonce pas un seuil pas encore atteint).
@@ -576,6 +579,7 @@ function cartePret(p, voitTout) {
         ${auteur}
       </dl>
       ${p.note ? `<p class="loan-note">${echapper(p.note)}</p>` : ""}
+      ${listeVersements(p)}
       ${blocDiscordClient(p.pseudo, p.statut !== "rembourse")}
       ${p.modifie_le ? `<p class="modifie">Modifié le ${dateCourte(p.modifie_le)}${p.modifie_par ? ` par ${echapper(p.modifie_par)}` : ""}</p>` : ""}
       <div class="loan-actions">${actionsPret(p)}</div>
@@ -676,6 +680,17 @@ function carteEdition(p) {
     </article>`;
 }
 
+// Versements partiels notés sur le site (le × retire une erreur de saisie).
+function listeVersements(p) {
+  const liste = p.versements || [];
+  if (!liste.length) return "";
+  const gerable = !p.lecture_seule && !(moi.role === "admin" && p.bp_id);
+  return `<ul class="versements">${liste.map((v, i) => `
+    <li><span><b>${montant(v.montant)}</b> versées le ${dateCourte(v.le)}${v.par ? ` · ${echapper(v.par)}` : ""}</span>${
+      gerable ? `<button type="button" class="lien danger" data-action="versement-retirer" data-id="${p.id}" data-numero="${i}" title="Retirer ce versement (erreur de saisie)">Retirer</button>` : ""}</li>`).join("")}
+  </ul>`;
+}
+
 function actionsPret(p) {
   // Prêt repris de Black-Pearl (vu par l'admin) : il se gère là-bas, la synchro remplacerait la modification.
   if (moi.role === "admin" && p.bp_id) return '<p class="verrou">Se gère dans Black-Pearl (mis à jour automatiquement).</p>';
@@ -685,7 +700,13 @@ function actionsPret(p) {
       ? `<button type="button" class="ghost" data-action="rembourse" data-id="${p.id}">Annuler le remboursement</button>`
       : `<button type="button" class="btn primary" data-action="rembourse" data-id="${p.id}">Marquer remboursé</button>`
   }
+        ${p.statut !== "rembourse" ? `<button type="button" class="ghost" data-action="versement" data-id="${p.id}">Versement</button>` : ""}
         <button type="button" class="ghost" data-action="modifier" data-id="${p.id}">Modifier</button>
+        <form class="ligne-saisie form-versement" data-id="${p.id}" novalidate hidden>
+          <span class="input-wrap"><input name="montant" inputmode="numeric" autocomplete="off" placeholder="Montant rendu" aria-label="Montant rendu"></span>
+          <span class="input-wrap"><input name="le" type="date" value="${jourISO(new Date())}" max="${jourISO(new Date())}" aria-label="Date du versement"></span>
+          <button type="submit" class="btn primary">OK</button>
+        </form>
         <button type="button" class="ghost danger" data-action="supprimer" data-id="${p.id}">Supprimer</button>`;
 }
 
@@ -803,6 +824,25 @@ $("liste").addEventListener("click", async (e) => {
   if (!bouton) return;
   const pret = prets.find((p) => p.id === bouton.dataset.id);
   if (!pret) return;
+  if (bouton.dataset.action === "versement") {
+    const form = bouton.closest(".loan").querySelector(".form-versement");
+    form.hidden = !form.hidden;
+    saisieDiscord = !form.hidden; // pas de rafraîchissement pendant la saisie
+    if (!form.hidden) form.montant.focus();
+    return;
+  }
+  if (bouton.dataset.action === "versement-retirer") {
+    if (!confirme(bouton, afficherPrets)) return;
+    try {
+      const v = pret.versements[Number(bouton.dataset.numero)];
+      await api("POST", `/api/prets/${pret.id}/versement-retirer`, { numero: Number(bouton.dataset.numero) });
+      afficherMessage($("message-historique"), `Versement de ${montant(v.montant)} retiré du prêt à ${pret.pseudo}.`, "ok");
+      await chargerPrets();
+    } catch (err) {
+      afficherMessage($("message-historique"), err.message, "erreur");
+    }
+    return;
+  }
   if (bouton.dataset.action === "modifier" || bouton.dataset.action === "annuler") {
     enEdition = bouton.dataset.action === "modifier" ? pret.id : null;
     afficherPrets();
@@ -826,6 +866,21 @@ $("liste").addEventListener("click", async (e) => {
 
 $("liste").addEventListener("submit", async (e) => {
   e.preventDefault();
+  const versement = e.target.closest(".form-versement");
+  if (versement) {
+    const pret = prets.find((p) => p.id === versement.dataset.id);
+    try {
+      const p = await api("POST", `/api/prets/${versement.dataset.id}/versement`, Object.fromEntries(new FormData(versement)));
+      saisieDiscord = false;
+      afficherMessage($("message-historique"), p.statut === "rembourse"
+        ? `${pret.pseudo} a tout rendu : prêt remboursé.`
+        : `Versement noté pour ${pret.pseudo} : reste ${montant(p.reste)}.`, "ok");
+      await chargerPrets();
+    } catch (err) {
+      afficherMessage($("message-historique"), err.message, "erreur");
+    }
+    return;
+  }
   const form = e.target.closest(".form-edition");
   if (!form) return;
   const bouton = form.querySelector("[type=submit]");
@@ -890,11 +945,134 @@ async function chargerPrets() {
   corbeille = supprimes;
   if (enEdition && !prets.some((p) => p.id === enEdition)) enEdition = null;
   afficherCorbeille();
-  ({ clients, conditions, voit_progression: voitEligibilite, discord: etatDiscord = null } = badges);
+  afficherGraphique();
+  ({ clients, conditions, voit_progression: voitEligibilite, discord: etatDiscord = null, alias: aliasClients = {} } = badges);
   afficherPrets();
   majFicheClient();
   if (moi.role === "admin") afficherClientsAdmin();
 }
+
+// ---------- Graphique : encours et gains cumulés sur 90 jours ----------
+// Encours : perles prêtées pas encore rendues ce jour-là (somme prêtée des prêts en cours).
+// Gains cumulés : intérêts des prêts remboursés depuis 90 jours. Même unité, un seul axe.
+
+const JOURS_GRAPHIQUE = 90;
+const G = { l: 52, r: 92, t: 12, b: 28, w: 640, h: 220 }; // marges : à droite, la place des valeurs de fin
+let serieGraphique = [];
+let hautGraphique = 1; // valeur du haut de l'axe, gardée pour le survol
+
+function calculerSerie() {
+  const auj = jourISO(new Date());
+  const debut = plusJours(auj, -JOURS_GRAPHIQUE);
+  const serie = [];
+  for (let i = 0; i <= JOURS_GRAPHIQUE; i++) {
+    const jour = plusJours(debut, i);
+    let encours = 0, gains = 0;
+    for (const p of prets) {
+      const rendu = p.rembourse_le ? p.rembourse_le.slice(0, 10) : null;
+      if (p.date_pret <= jour && (!rendu || rendu > jour)) encours += p.capital;
+      if (rendu && rendu > debut && rendu <= jour) gains += p.interets;
+    }
+    serie.push({ jour, encours, gains });
+  }
+  return serie;
+}
+
+// Graduation lisible : 0, 25k, 50k…
+function pasRond(max) {
+  const brut = max / 4;
+  const puissance = 10 ** Math.floor(Math.log10(brut || 1));
+  return [1, 2, 2.5, 5, 10].map((m) => m * puissance).find((m) => m >= brut) || puissance;
+}
+const enCourt = (v) => (v >= 1000 ? `${enK(v)}` : String(Math.round(v)));
+
+function afficherGraphique() {
+  const carte = $("carte-graphique");
+  carte.hidden = !prets.length;
+  if (!prets.length) return;
+  serieGraphique = calculerSerie();
+  const serie = serieGraphique;
+  const max = Math.max(1, ...serie.map((d) => Math.max(d.encours, d.gains)));
+  const pas = pasRond(max);
+  const haut = Math.ceil(max / pas) * pas;
+  hautGraphique = haut;
+  const lp = G.w - G.l - G.r;
+  const x = (i) => G.l + (i / JOURS_GRAPHIQUE) * lp;
+  const y = yGraphique;
+  const hp = G.h - G.t - G.b;
+  const chemin = (cle) => serie.map((d, i) => `${i ? "L" : "M"}${x(i).toFixed(1)},${y(d[cle]).toFixed(1)}`).join("");
+
+  const grille = [];
+  for (let v = 0; v <= haut + 1e-9; v += pas) {
+    grille.push(`<line class="g-grille" x1="${G.l}" x2="${G.w - G.r}" y1="${y(v)}" y2="${y(v)}"/>
+      <text class="g-axe" x="${G.l - 8}" y="${y(v) + 4}" text-anchor="end">${enCourt(v)}</text>`);
+  }
+  const reperes = [0, 45, 90].map((i) =>
+    `<text class="g-axe" x="${x(i)}" y="${G.h - 8}" text-anchor="${i === 0 ? "start" : i === 90 ? "end" : "middle"}">${i === 90 ? "aujourd'hui" : dateCourte(serie[i].jour)}</text>`);
+  const fin = serie[serie.length - 1];
+  // Valeurs en bout de ligne, écartées si elles se chevauchent.
+  let yE = y(fin.encours) + 4, yG = y(fin.gains) + 4;
+  if (Math.abs(yE - yG) < 14) (yE <= yG ? (yE = yG - 14) : (yG = yE - 14));
+  $("graphique").innerHTML = `
+    ${grille.join("")}
+    <path class="g-aire" d="${chemin("encours")}L${x(JOURS_GRAPHIQUE)},${y(0)}L${x(0)},${y(0)}Z"/>
+    <path class="g-ligne g-encours" d="${chemin("encours")}"/>
+    <path class="g-ligne g-gains" d="${chemin("gains")}"/>
+    ${reperes.join("")}
+    <text class="g-valeur" x="${x(JOURS_GRAPHIQUE) + 8}" y="${yE}">${enCourt(fin.encours)} encours</text>
+    <text class="g-valeur" x="${x(JOURS_GRAPHIQUE) + 8}" y="${yG}">${enCourt(fin.gains)} gains</text>
+    <line class="g-reticule" id="g-reticule" y1="${G.t}" y2="${G.t + hp}" x1="0" x2="0" visibility="hidden"/>
+    <circle class="g-point g-encours-point" id="g-point-encours" r="4.5" cx="0" cy="0" visibility="hidden"/>
+    <circle class="g-point g-gains-point" id="g-point-gains" r="4.5" cx="0" cy="0" visibility="hidden"/>
+    <rect class="g-capture" x="${G.l}" y="${G.t}" width="${lp}" height="${hp}"/>`;
+  $("aide-graphique").textContent = `${moi.role === "preteur" ? "Tes prêts" : "Tous les prêts que tu vois"} : encours ${montant(fin.encours)}, ${montant(fin.gains)} de gains en 90 jours.`;
+  // Vue en tableau : un point par semaine.
+  const lignes = serie.filter((_, i) => (JOURS_GRAPHIQUE - i) % 7 === 0);
+  $("table-graphique").innerHTML = `<thead><tr><th>Jour</th><th>Encours</th><th>Gains cumulés</th></tr></thead><tbody>${
+    lignes.map((d) => `<tr><td>${dateCourte(d.jour)}</td><td>${montant(d.encours)}</td><td>${montant(d.gains)}</td></tr>`).join("")}</tbody>`;
+}
+
+function yGraphique(v) {
+  const hp = G.h - G.t - G.b;
+  return G.t + hp - (v / hautGraphique) * hp;
+}
+
+// Survol : réticule, points et bulle sur le jour le plus proche.
+function survolGraphique(e) {
+  const svg = $("graphique");
+  const r = svg.getBoundingClientRect();
+  const echelle = G.w / r.width;
+  const lp = G.w - G.l - G.r;
+  const xs = (e.clientX - r.left) * echelle;
+  const i = Math.round(Math.min(Math.max((xs - G.l) / lp, 0), 1) * JOURS_GRAPHIQUE);
+  const d = serieGraphique[i];
+  if (!d) return;
+  const cx = G.l + (i / JOURS_GRAPHIQUE) * lp;
+  const point = (id, cy) => { const c = $(id); c.setAttribute("cx", cx); c.setAttribute("cy", cy); c.setAttribute("visibility", "visible"); };
+  const ret = $("g-reticule");
+  ret.setAttribute("x1", cx); ret.setAttribute("x2", cx); ret.setAttribute("visibility", "visible");
+  point("g-point-encours", yGraphique(d.encours));
+  point("g-point-gains", yGraphique(d.gains));
+  const bulle = $("graphique-bulle");
+  bulle.innerHTML = `<b>${dateLongue(d.jour)}</b><span><i class="cle cle-encours"></i>Encours <b>${montant(d.encours)}</b></span><span><i class="cle cle-gains"></i>Gains cumulés <b>${montant(d.gains)}</b></span>`;
+  bulle.hidden = false;
+  const zone = $("graphique-zone").getBoundingClientRect();
+  const px = cx / echelle;
+  const gauche = px + bulle.offsetWidth + 16 > zone.width ? px - bulle.offsetWidth - 12 : px + 12;
+  bulle.style.left = `${Math.max(0, gauche)}px`;
+  // En haut ou en bas du graphique : du côté le plus loin des deux points survolés.
+  const points = [yGraphique(d.encours), yGraphique(d.gains)].map((v) => v / echelle);
+  const hb = bulle.offsetHeight;
+  const choix = [8, Math.max(8, zone.height - hb - 40)];
+  const ecart = (haut) => Math.min(...points.map((p) => (p < haut ? haut - p : p > haut + hb ? p - haut - hb : -1)));
+  bulle.style.top = `${choix.reduce((a, b) => (ecart(b) > ecart(a) ? b : a))}px`;
+}
+function finSurvol() {
+  $("graphique-bulle").hidden = true;
+  for (const id of ["g-reticule", "g-point-encours", "g-point-gains"]) $(id)?.setAttribute("visibility", "hidden");
+}
+$("graphique").addEventListener("pointermove", survolGraphique);
+$("graphique").addEventListener("pointerleave", finSurvol);
 
 // ---------- Corbeille : prêts supprimés, gardés 30 jours ----------
 
@@ -1209,6 +1387,15 @@ function carteClient(c, i) {
         ${decision}
       </dl>
       ${blocDiscordClient(c.pseudo, Boolean(d && d.prets > d.rembourses))}
+      <div class="fusion-client">
+        ${(c.alias || []).length ? `<p class="small">Aussi appelé : ${c.alias.map((a) =>
+          `<span class="alias">${echapper(a)} <button type="button" class="lien" data-separer="${echapper(a)}" title="Redevient un client à part">Séparer</button></span>`).join(" ")}</p>` : ""}
+        <button type="button" class="lien" data-fusion-ouvrir>Rattacher un autre pseudo…</button>
+        <form class="ligne-saisie form-fusion" data-avec="${echapper(c.pseudo)}" novalidate hidden>
+          <span class="input-wrap"><input name="pseudo" autocomplete="off" maxlength="40" placeholder="Autre pseudo du même joueur" aria-label="Autre pseudo du même joueur"></span>
+          <button type="submit" class="btn primary">Rattacher</button>
+        </form>
+      </div>
       <div class="loan-actions">
         <span class="input-wrap"><select data-i="${i}" aria-label="Badge de ${echapper(c.pseudo)}">${options}</select></span>
         ${c.en_validation && etatDiscord?.actif
@@ -1285,6 +1472,41 @@ $("tester-discord").addEventListener("click", async () => {
   }
   bouton.disabled = false;
 });
+// Fusion de pseudos : « Linven2 » rattaché à « Linven » (même client pour les badges, les rappels…).
+$("liste-clients").addEventListener("click", async (e) => {
+  const ouvrir = e.target.closest("[data-fusion-ouvrir]");
+  if (ouvrir) {
+    const form = ouvrir.parentElement.querySelector(".form-fusion");
+    form.hidden = !form.hidden;
+    saisieDiscord = !form.hidden;
+    if (!form.hidden) form.pseudo.focus();
+    return;
+  }
+  const separer = e.target.closest("[data-separer]");
+  if (!separer) return;
+  if (!confirme(separer, afficherClientsAdmin)) return;
+  try {
+    await api("POST", "/api/clients/separer", { pseudo: separer.dataset.separer });
+    afficherMessage($("message-clients"), `« ${separer.dataset.separer} » est de nouveau un client à part.`, "ok");
+    await chargerPrets();
+  } catch (err) {
+    afficherMessage($("message-clients"), err.message, "erreur");
+  }
+});
+$("liste-clients").addEventListener("submit", async (e) => {
+  const form = e.target.closest(".form-fusion");
+  if (!form) return;
+  e.preventDefault();
+  try {
+    const r = await api("POST", "/api/clients/fusion", { pseudo: form.pseudo.value, avec: form.dataset.avec });
+    saisieDiscord = false;
+    afficherMessage($("message-clients"), `« ${r.pseudo} » est maintenant le même client que « ${r.avec} » : prêts, badge et rappels réunis.`, "ok");
+    await chargerPrets();
+  } catch (err) {
+    afficherMessage($("message-clients"), err.message, "erreur");
+  }
+});
+
 $("recherche-client").addEventListener("input", afficherClientsAdmin);
 brancherFiltres($("filtres-clients"), (f) => {
   filtreClients = f;
@@ -1304,6 +1526,8 @@ const ACTIONS = {
   "pret.remboursement_annule": "Remboursement annulé",
   "pret.supprime": "Prêt supprimé",
   "pret.restaure": "Prêt restauré",
+  "pret.versement": "Versement partiel",
+  "pret.versement_retire": "Versement retiré",
   "compte.demande": "Demande de compte",
   "compte.creation": "Compte créé",
   "compte.accepte": "Demande acceptée",
@@ -1322,6 +1546,9 @@ const ACTIONS = {
   "rappel.client": "Rappel envoyé au client",
   "client.discord": "Discord du client",
   "client.relance": "Client relancé sur Discord",
+  "client.fusion": "Pseudos fusionnés",
+  "export.csv": "Export CSV",
+  "client.separe": "Pseudos séparés",
   "rappels.reglages": "Rappels réglés",
 };
 const CHAMPS = { pseudo: "pseudo", capital: "somme", taux: "taux", malus: "malus", date_pret: "date du prêt", date_rendu: "échéance", note: "note" };
@@ -1333,6 +1560,8 @@ function detailJournal(l) {
     case "connexion.echec": return `${d.identifiant || "?"} (${d.raison === "code" ? "code faux" : "mauvais mot de passe"})`;
     case "pret.ajout": case "pret.rembourse": case "pret.remboursement_annule": case "pret.supprime": case "pret.restaure":
       return `${d.pseudo} · ${montant(d.capital ?? 0)}${d.auteur ? ` · prêt de ${d.auteur}` : ""}`;
+    case "pret.versement": case "pret.versement_retire":
+      return `${d.pseudo} · ${montant(Number(String(d.montant).replace(/\s/g, "").replace(",", ".")) || 0)}${d.reste !== undefined ? ` · reste ${montant(d.reste)}` : ""}`;
     case "pret.modifie": return `${d.pseudo} : ${(d.changes || []).map((c) => CHAMPS[c] || c).join(", ")}`;
     case "compte.demande": case "compte.creation": case "compte.accepte":
       return `${d.identifiant ?? ""}${d.role ? ` (${ROLES[d.role] || d.role})` : ""}`;
@@ -1345,6 +1574,8 @@ function detailJournal(l) {
     case "client.vote_discord": return `${d.pseudo} : ${NOMS_BADGES[d.niveau] || d.niveau} ${d.accepte ? "accordé" : "refusé"} (${d.oui} OUI, ${d.non} NON)`;
     case "rappel.envoye": return `${d.lignes} ligne(s)`;
     case "rappel.client": case "client.relance": return `${d.pseudo} · ${pluriel(d.lignes, "prêt")}`;
+    case "client.fusion": return `${d.pseudo} → ${d.avec}`;
+    case "client.separe": return d.pseudo ?? "";
     case "client.discord": return `${d.pseudo} : ${d.lie ? "identifiant enregistré" : "identifiant retiré"}`;
     case "rappels.reglages": return d.actifs ? `activés vers ${d.heure} h${d.mention ? ", avec mention" : ", sans mention"}` : "désactivés";
         case "import.black_pearl": return `${d.ajoutes ?? 0} ajouté(s), ${d.mis_a_jour ?? 0} mis à jour`;

@@ -319,6 +319,27 @@
         <div class="kpi danger"><span>En retard</span><b id="kpi-retard">0</b></div>
       </div>
 
+      <section class="card graphique" id="carte-graphique" aria-labelledby="titre-graphique" hidden>
+        <div class="card-head">
+          <div>
+            <h2 id="titre-graphique">Évolution sur 90 jours</h2>
+            <p class="small" id="aide-graphique"></p>
+          </div>
+          <ul class="legende" aria-label="Légende">
+            <li><i class="cle cle-encours"></i>Encours</li>
+            <li><i class="cle cle-gains"></i>Gains cumulés</li>
+          </ul>
+        </div>
+        <div class="graphique-zone" id="graphique-zone">
+          <svg id="graphique" viewBox="0 0 640 220" role="img" aria-labelledby="titre-graphique aide-graphique"></svg>
+          <div class="graphique-bulle" id="graphique-bulle" hidden></div>
+        </div>
+        <details class="graphique-table">
+          <summary>Voir les chiffres</summary>
+          <div class="table-defile"><table class="tableau" id="table-graphique"></table></div>
+        </details>
+      </section>
+
       <section class="card resume-preteurs" aria-labelledby="titre-resume">
         <div class="card-head">
           <h2 id="titre-resume">Résumé par banquier / prêteur</h2>
@@ -341,7 +362,10 @@
           <span id="synchro-texte"></span>
           <button type="button" class="ghost" id="synchro-lancer" hidden>Synchroniser maintenant</button>
         </div>
-        <div class="export" id="zone-import"></div>
+        <div class="export">
+          <a class="ghost bouton-lien" href="/api/export.csv" download title="Les prêts que tu vois, en tableau (Excel, LibreOffice, Google Sheets)">Exporter en CSV</a>
+          <span id="zone-import"></span>
+        </div>
       </div>
       <p class="message" id="message-historique" role="status"></p>
 

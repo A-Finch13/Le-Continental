@@ -303,6 +303,17 @@ fn get(ctx: &Contexte) -> Rep {
         }
         "/api/synchro" => json_rep(200, &etat_synchro(ctx.cfg, &c), None),
         "/api/corbeille" => executer(200, prets::lister_corbeille(&ctx.cfg.prets, &c)),
+        "/api/export.csv" => match prets::exporter_csv(&ctx.cfg.prets, &c) {
+            Ok(csv) => {
+                let nom = format!("le-continental-prets-{}.csv", outils::aujourdhui().format("%Y-%m-%d"));
+                ctx.noter(Some(&c), "export.csv", json!({}));
+                securiser(Response::from_data(csv.into_bytes())
+                    .with_header(entete("Content-Type", "text/csv; charset=utf-8"))
+                    .with_header(entete("Content-Disposition", &format!("attachment; filename=\"{nom}\"")))
+                    .with_header(entete("Cache-Control", "no-store")))
+            }
+            Err(e) => executer(200, Err(e)),
+        },
         "/api/journal" => {
             if comptes::role(&c) != "admin" {
                 return erreur(403, "Réservé à l'admin.");
@@ -475,6 +486,17 @@ fn post(ctx: &Contexte, corps: Option<Vec<u8>>) -> Rep {
             }
             return executer(200, r);
         }
+        "/api/clients/fusion" | "/api/clients/separer" => {
+            if !admin {
+                return erreur(403, "Réservé à l'admin.");
+            }
+            let fusion = ctx.chemin == "/api/clients/fusion";
+            let r = if fusion { clients::fusionner(&donnees, &c) } else { clients::separer(&donnees) };
+            if let Ok(v) = &r {
+                ctx.noter(Some(&c), if fusion { "client.fusion" } else { "client.separe" }, v.clone());
+            }
+            return executer(200, r);
+        }
         "/api/clients/relance" => {
             if !comptes::VOIT_TOUT.contains(&comptes::role(&c)) {
                 return erreur(403, "Réservé à l'admin et aux banquiers.");
@@ -520,6 +542,26 @@ fn post(ctx: &Contexte, corps: Option<Vec<u8>>) -> Rep {
                 if let Ok(p) = &r {
                     let action = if rembourse { "pret.rembourse" } else { "pret.remboursement_annule" };
                     ctx.noter(Some(&c), action, resume_pret(p));
+                }
+                executer(200, r)
+            }
+            Some("versement") => {
+                let r = prets::ajouter_versement(&cfg.prets, id, &donnees, &c);
+                if let Ok(p) = &r {
+                    let mut details = resume_pret(p);
+                    details["montant"] = donnees.get("montant").cloned().unwrap_or(Value::Null);
+                    details["reste"] = p["reste"].clone();
+                    ctx.noter(Some(&c), "pret.versement", details);
+                }
+                executer(200, r)
+            }
+            Some("versement-retirer") => {
+                let numero = donnees.get("numero").and_then(Value::as_u64).unwrap_or(u64::MAX) as usize;
+                let r = prets::retirer_versement(&cfg.prets, id, numero, &c);
+                if let Ok(p) = &r {
+                    let mut details = resume_pret(p);
+                    details["montant"] = p["versement_retire"]["montant"].clone();
+                    ctx.noter(Some(&c), "pret.versement_retire", details);
                 }
                 executer(200, r)
             }

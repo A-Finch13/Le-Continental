@@ -6,7 +6,7 @@
 //!     le-continental admin <identifiant>
 //!
 //! Données dans LC_DATA (défaut : ./data) : prets.json, comptes.json, reglages.json, badges.json, annonces.json,
-//! corbeille.json, journal.jsonl, session.key, et les copies de secours dans sauvegardes/.
+//! corbeille.json, journal.jsonl, contacts.json, alias.json, rappels.json, session.key, et les copies de secours dans sauvegardes/.
 //!
 //! Variables d'environnement facultatives :
 //!     LC_BIND        adresse:port d'écoute (défaut 127.0.0.1:8091)
@@ -112,6 +112,7 @@ fn main() {
         exit(1);
     }
 
+    clients::initialiser_alias(dossier.join("alias.json")).unwrap_or_else(|e| quitter(&format!("alias.json illisible : {e:?}")));
     let fichiers = (dossier.join("prets.json"), fichier_comptes.clone(), dossier.join("reglages.json"));
     let mut synchro = None;
     if !var("LC_BP_URL").is_empty() && var("LC_BP_SYNCHRO") != "0" {
