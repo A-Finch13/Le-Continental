@@ -14,9 +14,12 @@
 //!     LC_PROXY       1 = derrière un proxy local (Tailscale Funnel) : l'adresse du visiteur est lue
 //!                    dans X-Forwarded-For et le cookie est marqué Secure en HTTPS
 //!     LC_NO_BROWSER  1 = ne pas ouvrir le navigateur au démarrage
+//!     LC_ACCES       fichier du journal d'accès (une ligne JSON par requête, lu par The Machine) ;
+//!                    vide = pas de journal d'accès
 //!     LC_BP_*        synchro automatique depuis Black-Pearl (voir synchro.rs)
 //!     LC_DISCORD_*   sondages et rappels Discord (voir discord.rs ; LC_DISCORD_CLIENTS : salon des rappels aux clients)
 
+mod acces;
 mod clients;
 mod comptes;
 mod discord;
@@ -148,6 +151,7 @@ fn main() {
         reglages: fichiers.2,
         badges: dossier.join("badges.json"),
         journal: dossier.join("journal.jsonl"),
+        acces: Some(var("LC_ACCES")).filter(|v| !v.is_empty()).map(PathBuf::from),
         cle_session,
         derriere_proxy: var("LC_PROXY") == "1",
         synchro,

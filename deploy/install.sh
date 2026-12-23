@@ -49,12 +49,14 @@ grep -v -e '^LC_BP_URL=' -e '^LC_BP_MOT_DE_PASSE=' -e '^# Synchro Black-Pearl' "
 if [ -f "$BPENV" ]; then
   BP_MDP=$(. "$BPENV"; printf '%s' "${BP_PASSWORD:-}")
   BP_PORT=$(. "$BPENV"; B="${BP_BIND:-0.0.0.0:8790}"; printf '%s' "${B##*:}")
+  # Adresse d'écoute de Black-Pearl (ex. 127.0.0.2 derrière tailscale serve) ; 0.0.0.0 ou vide = 127.0.0.1.
+  BP_HOTE=$(. "$BPENV"; B="${BP_BIND:-0.0.0.0:8790}"; H="${B%:*}"; case "$H" in ""|0.0.0.0|"$B") H=127.0.0.1 ;; esac; printf '%s' "$H")
   {
     echo "# Synchro Black-Pearl (lignes refaites à chaque déploiement, depuis $BPENV)"
-    echo "LC_BP_URL=http://127.0.0.1:$BP_PORT"
+    echo "LC_BP_URL=http://$BP_HOTE:$BP_PORT"
     echo "LC_BP_MOT_DE_PASSE=$BP_MDP"
   } >> "$ENVF.tmp"
-  echo "Synchro Black-Pearl : activée (port $BP_PORT, toutes les 5 minutes, vers le compte admin)."
+  echo "Synchro Black-Pearl : activée ($BP_HOTE:$BP_PORT, toutes les 5 minutes, vers le compte admin)."
 else
   echo "Black-Pearl n'est pas installé sur ce serveur : pas de synchro."
 fi

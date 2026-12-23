@@ -9,6 +9,7 @@ use std::time::{Duration, Instant};
 use serde_json::{json, Value};
 use tiny_http::{Header, Method, Request, Response};
 
+use crate::acces;
 use crate::clients;
 use crate::comptes::{self, Refus};
 use crate::discord::Discord;
@@ -36,6 +37,8 @@ pub struct Config {
     pub reglages: PathBuf,
     pub badges: PathBuf,
     pub journal: PathBuf,
+    /// Journal d'accès (LC_ACCES) : une ligne par requête, pour The Machine. None = désactivé.
+    pub acces: Option<PathBuf>,
     pub cle_session: Vec<u8>,
     pub derriere_proxy: bool,
     pub synchro: Option<&'static Synchro>,
@@ -243,6 +246,10 @@ pub fn traiter(cfg: &Config, mut req: Request) {
     } else {
         pair
     };
+    // Pour le journal d'accès : relevé avant que la requête soit consommée par la réponse.
+    let acces = cfg.acces.as_ref().map(|_| {
+        (req.method().to_string(), req.url().to_string(), entete_de(&req, "User-Agent"), entete_de(&req, "Referer"))
+    });
     let ctx = Contexte {
         cfg,
         cookie_https: depuis_proxy && entete_de(&req, "X-Forwarded-Proto") == "https",
@@ -261,6 +268,17 @@ pub fn traiter(cfg: &Config, mut req: Request) {
         Method::Delete => delete(&ctx),
         _ => erreur(405, "Méthode non prise en charge."),
     };
+    if let (Some(fichier), Some((methode, url, agent, referent))) = (&cfg.acces, &acces) {
+        acces::noter(fichier, &acces::Acces {
+            ip: &ctx.ip,
+            methode,
+            chemin: url,
+            statut: reponse.status_code().0,
+            octets: reponse.data_length(),
+            agent,
+            referent,
+        });
+    }
     let _ = req.respond(reponse);
 }
 

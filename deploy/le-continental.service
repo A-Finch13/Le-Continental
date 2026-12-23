@@ -9,6 +9,11 @@ Group=le-continental
 WorkingDirectory=/opt/le-continental
 EnvironmentFile=/etc/le-continental/le-continental.env
 Environment=LC_NO_BROWSER=1
+# Journal d'accès pour The Machine (suivi des visites venues du Funnel). Dossier créé par systemd,
+# accessible au groupe le-continental, dont fait partie le compte the-machine.
+Environment=LC_ACCES=/var/log/le-continental/acces.jsonl
+LogsDirectory=le-continental
+LogsDirectoryMode=0750
 ExecStart=/opt/le-continental/le-continental
 Restart=on-failure
 RestartSec=5
