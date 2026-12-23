@@ -3,7 +3,11 @@
 //! Toutes les LC_BP_INTERVALLE secondes, Le-Continental se connecte à Black-Pearl (sur le même
 //! serveur), télécharge son export JSON (/api/export.json) et le range sous un compte de
 //! Le-Continental (LC_BP_COMPTE, ou le compte admin) : prêts ajoutés, mis à jour, et retirés
-//! s'ils ont été supprimés dans Black-Pearl. Sens unique : rien ne remonte vers Black-Pearl.
+//! s'ils ont été supprimés dans Black-Pearl. Aucun prêt ne remonte vers Black-Pearl.
+//!
+//! Badges : le statut des clients est le même des deux côtés, et c'est Le-Continental qui le calcule
+//! (il voit les prêts de tous). Après les prêts, il reprend les décisions prises dans Black-Pearl
+//! (/api/badges/decisions), puis lui envoie le statut de chaque client (/api/badges/continental).
 //!
 //! Réglages (variables d'environnement) :
 //!   LC_BP_URL          adresse de Black-Pearl (ex : http://127.0.0.1:8790) ; vide = pas de synchro
@@ -20,6 +24,7 @@ use std::time::Duration;
 
 use serde_json::{json, Value};
 
+use crate::clients;
 use crate::comptes;
 use crate::outils::{self, chaine_de, Erreur, Objet};
 use crate::prets;
@@ -122,7 +127,8 @@ impl Synchro {
         }
     }
 
-    fn export(&self) -> Result<Value, Echec> {
+    /// Requête avec la session de Black-Pearl (reconnexion une fois si elle a expiré).
+    fn avec_session(&self, methode: &str, chemin: &str, corps: &[u8]) -> Result<Reponse, Echec> {
         for essai in 0..2 {
             let cookie = {
                 let mut garde = self.cookie.lock().unwrap();
@@ -131,22 +137,61 @@ impl Synchro {
                 }
                 garde.clone().unwrap_or_default()
             };
-            let entetes: Vec<(&str, &str)> = if cookie.is_empty() { vec![] } else { vec![("Cookie", cookie.as_str())] };
-            let r = self.requete("GET", "/api/export.json", &entetes, b"")?;
+            let mut entetes: Vec<(&str, &str)> = vec![("Content-Type", "application/json")];
+            if !cookie.is_empty() {
+                entetes.push(("Cookie", cookie.as_str()));
+            }
+            let r = self.requete(methode, chemin, &entetes, corps)?;
             if r.statut == 401 && essai == 0 {
                 *self.cookie.lock().unwrap() = None; // session expirée : on se reconnecte une fois
                 continue;
             }
-            if r.statut != 200 {
-                return Err(Echec::Autre(format!("Black-Pearl a répondu {}.", r.statut)));
-            }
-            let liste: Value = serde_json::from_slice(&r.corps).map_err(|_| Echec::Autre("Export de Black-Pearl illisible.".into()))?;
-            if !liste.is_array() {
-                return Err(Echec::Autre("Export de Black-Pearl inattendu.".into()));
-            }
-            return Ok(liste);
+            return Ok(r);
         }
         Err(Echec::Autre("Black-Pearl refuse la session.".into()))
+    }
+
+    fn export(&self) -> Result<Value, Echec> {
+        let r = self.avec_session("GET", "/api/export.json", b"")?;
+        if r.statut != 200 {
+            return Err(Echec::Autre(format!("Black-Pearl a répondu {}.", r.statut)));
+        }
+        let liste: Value = serde_json::from_slice(&r.corps).map_err(|_| Echec::Autre("Export de Black-Pearl illisible.".into()))?;
+        if !liste.is_array() {
+            return Err(Echec::Autre("Export de Black-Pearl inattendu.".into()));
+        }
+        Ok(liste)
+    }
+
+    /// Met les badges en commun : reprend les décisions de Black-Pearl, puis lui envoie le statut des clients.
+    fn partager_badges(&self) -> Result<(), String> {
+        let lisible = |e: Echec| match e {
+            Echec::MotDePasse => "mot de passe refusé".to_string(),
+            Echec::Reseau(m) | Echec::Autre(m) => m,
+        };
+        let r = self.avec_session("GET", "/api/badges/decisions", b"").map_err(lisible)?;
+        if r.statut == 404 {
+            return Ok(()); // Black-Pearl d'avant le statut commun
+        }
+        let recu: Value = serde_json::from_slice(&r.corps).unwrap_or(Value::Null);
+        let decisions = recu["decisions"].as_array().filter(|_| r.statut == 200)
+            .ok_or_else(|| format!("décisions illisibles (réponse {})", r.statut))?;
+        let badges = self.fichiers.0.with_file_name("badges.json");
+        let compte = self.compte().map_err(lisible)?;
+        let mut traitees = Vec::new();
+        for d in decisions.iter().filter_map(Value::as_object) {
+            match clients::reprendre_decision(&badges, d, &compte) {
+                Ok(Some(v)) => crate::journal::noter(&self.fichiers.0.with_file_name("journal.jsonl"), Some(&compte), "", "client.badge", v),
+                Ok(None) => {}
+                Err(Erreur::Saisie(m)) => eprintln!("Décision de Black-Pearl ignorée : {m}"),
+                Err(e) => return Err(format!("{e:?}")),
+            }
+            traitees.push(json!({"pseudo": d.get("pseudo"), "le": d.get("le")}));
+        }
+        let mut envoi = clients::pour_black_pearl(&self.fichiers.0, &badges).map_err(|e| format!("{e:?}"))?;
+        envoi["traitees"] = json!(traitees);
+        let r = self.avec_session("POST", "/api/badges/continental", envoi.to_string().as_bytes()).map_err(lisible)?;
+        if r.statut == 200 { Ok(()) } else { Err(format!("Black-Pearl a répondu {}", r.statut)) }
     }
 
     // ---------- Synchro ----------
@@ -189,6 +234,8 @@ impl Synchro {
             return self.etat.lock().unwrap().clone();
         }
         let resultat = self.un_passage();
+        // Un échec du partage des badges n'annule pas la synchro des prêts, déjà faite.
+        let badges = if resultat.is_ok() { self.partager_badges() } else { Ok(()) };
         let mut etat = self.etat.lock().unwrap();
         match resultat {
             Ok((mut r, total)) => {
@@ -196,7 +243,13 @@ impl Synchro {
                 r["total"] = json!(total);
                 etat["ok"] = json!(true);
                 etat["resultat"] = r;
-                etat["message"] = json!(format!("{total} prêt(s) dans Black-Pearl."));
+                etat["message"] = json!(match badges {
+                    Ok(()) => format!("{total} prêt(s) dans Black-Pearl."),
+                    Err(m) => {
+                        eprintln!("Badges Black-Pearl : {m}");
+                        format!("{total} prêt(s) dans Black-Pearl. Badges non partagés : {m}.")
+                    }
+                });
             }
             Err(e) => {
                 let message = match e {

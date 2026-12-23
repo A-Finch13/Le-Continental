@@ -440,18 +440,59 @@ pub fn lister(chemin_prets: &Path, chemin_badges: &Path, compte: &Objet) -> Resu
         })
         .collect();
     Ok(json!({
-        "conditions": {
-            "fidele_prets": CONDITIONS.fidele_prets,
-            "fidele_montant": CONDITIONS.fidele_montant,
-            "vip_prets": CONDITIONS.vip_prets,
-            "vip_montant": CONDITIONS.vip_montant,
-            "vip_avance_jours": CONDITIONS.vip_avance_jours,
-            "signalement_jours": CONDITIONS.signalement_jours,
-        },
+        "conditions": conditions_json(),
         "voit_progression": voit_tout,
         "clients": clients,
         "alias": alias,
     }))
+}
+
+/// Statut de tous les clients pour Black-Pearl, qui affiche ainsi la même progression et les mêmes
+/// badges (voir synchro.rs). Black-Pearl n'est utilisé que par l'admin : tous les chiffres y sont.
+pub fn pour_black_pearl(chemin_prets: &Path, chemin_badges: &Path) -> Result<Value, Erreur> {
+    let (groupes, donnes) = clients_et_decisions(chemin_prets, chemin_badges)?;
+    let clients: Objet = groupes
+        .into_iter()
+        .map(|(cle, c)| {
+            let champ = |nom: &str| donnes.get(&cle).and_then(|b| b.get(nom)).and_then(Value::as_str);
+            let (badge, refuse) = (champ("badge"), champ("refuse"));
+            let v = json!({
+                "pseudo": c.pseudo,
+                "prets": c.prets,
+                "emprunte": c.emprunte,
+                "avance_moyenne": c.avance_moyenne(),
+                "nouveau": c.nouveau(),
+                "signale": c.signale,
+                "badge": badge,
+                "refuse": refuse,
+                "en_validation": en_validation(&c, badge, refuse),
+            });
+            (cle, v)
+        })
+        .collect();
+    Ok(json!({"clients": clients, "conditions": conditions_json(), "alias": alias_pour_la_page().0}))
+}
+
+/// Applique une décision prise dans Black-Pearl, sauf si une décision plus récente existe ici.
+/// Rend la décision appliquée (pour le journal), ou None.
+pub fn reprendre_decision(chemin: &Path, d: &Objet, compte: &Objet) -> Result<Option<Value>, Erreur> {
+    let actuelle = charger_badges(chemin)?.get(&cle(chaine_de(d, "pseudo"))).cloned();
+    let le_ici = actuelle.as_ref().and_then(|a| a.get("le")).and_then(Value::as_str).unwrap_or("");
+    if le_ici > chaine_de(d, "le") {
+        return Ok(None);
+    }
+    attribuer(chemin, d, compte).map(Some)
+}
+
+fn conditions_json() -> Value {
+    json!({
+        "fidele_prets": CONDITIONS.fidele_prets,
+        "fidele_montant": CONDITIONS.fidele_montant,
+        "vip_prets": CONDITIONS.vip_prets,
+        "vip_montant": CONDITIONS.vip_montant,
+        "vip_avance_jours": CONDITIONS.vip_avance_jours,
+        "signalement_jours": CONDITIONS.signalement_jours,
+    })
 }
 
 #[cfg(test)]
@@ -544,6 +585,19 @@ mod tests_badges {
         assert!(attribuer(&chemin, &d("Vic", "or"), &admin).is_err());
         attribuer(&chemin, &d("VIC", ""), &admin).unwrap();
         assert!(charger_badges(&chemin).unwrap().is_empty());
+
+        // Décisions prises dans Black-Pearl : la plus récente gagne.
+        let bp = |badge: Value, le: &str| {
+            let Value::Object(o) = json!({"pseudo": "Vic", "badge": badge, "refuse": null, "le": le}) else { panic!() };
+            o
+        };
+        assert!(reprendre_decision(&chemin, &bp(json!("fidele"), "2026-01-01T10:00:00.5"), &admin).unwrap().is_some());
+        assert!(reprendre_decision(&chemin, &bp(json!("vip"), "2026-01-01T10:00:00.5"), &admin).unwrap().is_none(), "plus ancienne");
+        assert_eq!(charger_badges(&chemin).unwrap()["vic"]["badge"], json!("fidele"));
+        let envoi = pour_black_pearl(&dossier.join("prets.json"), &chemin).unwrap();
+        assert_eq!(envoi["clients"]["vic"]["badge"], json!("fidele"));
+        assert!(reprendre_decision(&chemin, &bp(Value::Null, "2999-01-01T10:00:00"), &admin).unwrap().is_some());
+        assert!(charger_badges(&chemin).unwrap().is_empty(), "badge retiré depuis Black-Pearl");
         let _ = std::fs::remove_dir_all(dossier);
     }
 }
