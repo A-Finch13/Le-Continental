@@ -20,7 +20,7 @@ use std::net::{TcpStream, ToSocketAddrs};
 use std::path::PathBuf;
 use std::sync::Mutex;
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
 
@@ -269,6 +269,37 @@ impl Synchro {
         etat.clone()
     }
 
+    /// Attend la prochaine synchro : la fin de l'intervalle, ou plus tôt si on clique sur
+    /// « Synchroniser » dans Black-Pearl (requête gardée ouverte environ 20 s, puis refaite).
+    fn attendre_la_suite(&self) {
+        let fin = Instant::now() + Duration::from_secs(self.intervalle);
+        loop {
+            let reste = fin.saturating_duration_since(Instant::now());
+            if reste.is_zero() {
+                return;
+            }
+            // Mot de passe refusé : ne pas insister (Black-Pearl bloquerait l'adresse).
+            if *self.en_pause.lock().unwrap() {
+                return thread::sleep(reste);
+            }
+            let debut = Instant::now();
+            match self.avec_session("GET", "/api/synchro/attente", b"") {
+                Ok(r) if r.statut == 200 => {
+                    let v: Value = serde_json::from_slice(&r.corps).unwrap_or(Value::Null);
+                    if v["demande"] == json!(true) {
+                        return;
+                    }
+                    // Garde-fou : jamais plus d'une requête par seconde si la réponse est immédiate.
+                    if debut.elapsed() < Duration::from_secs(1) {
+                        thread::sleep(Duration::from_secs(1));
+                    }
+                }
+                Err(Echec::Reseau(_)) => thread::sleep(reste.min(Duration::from_secs(10))), // Black-Pearl redémarre ?
+                _ => return thread::sleep(reste), // Black-Pearl sans ce bouton, ou mot de passe refusé
+            }
+        }
+    }
+
     pub fn demarrer(&'static self) {
         thread::Builder::new()
             .name("synchro-black-pearl".into())
@@ -276,7 +307,7 @@ impl Synchro {
                 thread::sleep(Duration::from_secs(5)); // laisse le serveur démarrer
                 loop {
                     self.executer(false);
-                    thread::sleep(Duration::from_secs(self.intervalle));
+                    self.attendre_la_suite();
                 }
             })
             .expect("fil de la synchro");
